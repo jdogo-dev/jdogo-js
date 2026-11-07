@@ -31,8 +31,9 @@ export function calculateSavings(jsonData: unknown, mode: "compact" | "typed" = 
 
   const jdogoStr = mode === "compact" ? compactEncode(obj) : typedEncode(obj);
 
-  const jsonBytes = Buffer.byteLength(jsonStr, "utf8");
-  const jdogoBytes = Buffer.byteLength(jdogoStr, "utf8");
+  const encoder = new TextEncoder();
+  const jsonBytes = encoder.encode(jsonStr).length;
+  const jdogoBytes = encoder.encode(jdogoStr).length;
 
   const jsonTokens = estimateTokens(jsonStr);
   const jdogoTokens = estimateTokens(jdogoStr);
