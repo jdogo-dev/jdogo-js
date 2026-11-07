@@ -1,0 +1,24 @@
+{
+  "name": "jdogo",
+  "version": "2.0.0",
+  "description": "Ultra-compact, LLM-optimized serialization format and context management SDK for TypeScript/JavaScript",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "node tests/roundtrip.test.js"
+  },
+  "keywords": [
+    "jdogo",
+    "serialization",
+    "llm",
+    "token-optimization",
+    "langchain",
+    "vercel-ai"
+  ],
+  "author": "JDogo Project",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

@@ -1,0 +1,47 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.optimizePrompt = exports.calculateSavings = exports.estimateTokens = exports.JDOGO_LLM_INSTRUCTION = void 0;
+
+const compact_1 = require("./compact");
+const typed_1 = require("./typed");
+
+exports.JDOGO_LLM_INSTRUCTION = "You are processing data formatted using JDogo (an ultra-compact tabular data format). Lines starting with '@' denote field column headers separated by commas. Subsequent rows contain values separated by '|'. Null values are represented by '~' or 'null'.";
+
+function estimateTokens(text) {
+    if (!text)
+        return 0;
+    return Math.max(1, Math.floor(text.length / 3.8));
+}
+exports.estimateTokens = estimateTokens;
+
+function calculateSavings(jsonData, mode = "compact") {
+    const jsonStr = typeof jsonData === "string" ? jsonData : JSON.stringify(jsonData, null, 2);
+    const obj = typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
+    const jdogoStr = mode === "compact" ? (0, compact_1.compactEncode)(obj) : (0, typed_1.typedEncode)(obj);
+    const jsonBytes = Buffer.byteLength(jsonStr, "utf8");
+    const jdogoBytes = Buffer.byteLength(jdogoStr, "utf8");
+    const jsonTokens = estimateTokens(jsonStr);
+    const jdogoTokens = estimateTokens(jdogoStr);
+    const byteReductionPct = Number((((jsonBytes - jdogoBytes) / Math.max(1, jsonBytes)) * 100).toFixed(2));
+    const tokenReductionPct = Number((((jsonTokens - jdogoTokens) / Math.max(1, jsonTokens)) * 100).toFixed(2));
+    return {
+        jsonBytes,
+        jdogoBytes,
+        jsonTokens,
+        jdogoTokens,
+        byteReductionPct,
+        tokenReductionPct,
+        jdogoPayload: jdogoStr
+    };
+}
+exports.calculateSavings = calculateSavings;
+
+function optimizePrompt(prompt, data, placeholder = "{{data}}", includeInstruction = true, mode = "compact") {
+    const jdogoStr = mode === "compact" ? (0, compact_1.compactEncode)(data) : (0, typed_1.typedEncode)(data);
+    let formatted = prompt.replace(placeholder, jdogoStr);
+    if (includeInstruction && !formatted.includes(exports.JDOGO_LLM_INSTRUCTION)) {
+        formatted = `${exports.JDOGO_LLM_INSTRUCTION}\n\n${formatted}`;
+    }
+    return formatted;
+}
+exports.optimizePrompt = optimizePrompt;
