@@ -2,7 +2,14 @@
  * JDogo Compact Format Encoder and Decoder for TypeScript / JavaScript.
  */
 
-export function escapeValue(val: unknown): string {
+export const DEFAULT_MAX_DEPTH = 64;
+export const DEFAULT_MAX_COLLECTION_SIZE = 100_000;
+export const DEFAULT_MAX_PAYLOAD_BYTES = 50 * 1024 * 1024;
+
+export function escapeValue(val: unknown, depth: number = 1, maxDepth: number = DEFAULT_MAX_DEPTH): string {
+  if (depth > maxDepth) {
+    throw new Error(`Maximum recursion depth exceeded: ${depth} > ${maxDepth}`);
+  }
   if (val === null || val === undefined) {
     return "~";
   }
@@ -14,12 +21,12 @@ export function escapeValue(val: unknown): string {
   }
   if (Array.isArray(val)) {
     if (val.length === 0) return "[]";
-    return "[" + val.map(escapeValue).join(",") + "]";
+    return "[" + val.map(x => escapeValue(x, depth + 1, maxDepth)).join(",") + "]";
   }
   if (typeof val === "object") {
     const entries = Object.entries(val as Record<string, unknown>);
     if (entries.length === 0) return "{}";
-    return "{" + entries.map(([k, v]) => `${k}=${escapeValue(v)}`).join(",") + "}";
+    return "{" + entries.map(([k, v]) => `${k}=${escapeValue(v, depth + 1, maxDepth)}`).join(",") + "}";
   }
 
   const s = String(val);
@@ -66,7 +73,10 @@ export function splitRespectingEscapes(s: string, delim: string): string[] {
   return parts;
 }
 
-export function unescapeValue(token: string): unknown {
+export function unescapeValue(token: string, depth: number = 1, maxDepth: number = DEFAULT_MAX_DEPTH): unknown {
+  if (depth > maxDepth) {
+    throw new Error(`Maximum recursion depth exceeded: ${depth} > ${maxDepth}`);
+  }
   if (token === null || token === undefined || token === "" || token === "~" || token === "null") {
     return null;
   }
@@ -85,7 +95,7 @@ export function unescapeValue(token: string): unknown {
     const inner = token.substring(1, token.length - 1).trim();
     if (!inner) return [];
     const parts = splitRespectingEscapes(inner, ",");
-    return parts.map(p => unescapeValue(p.trim()));
+    return parts.map(p => unescapeValue(p.trim(), depth + 1, maxDepth));
   }
 
   // Brace object
@@ -97,7 +107,7 @@ export function unescapeValue(token: string): unknown {
     for (const p of parts) {
       const idx = p.indexOf("=");
       if (idx !== -1) {
-        res[p.substring(0, idx).trim()] = unescapeValue(p.substring(idx + 1).trim());
+        res[p.substring(0, idx).trim()] = unescapeValue(p.substring(idx + 1).trim(), depth + 1, maxDepth);
       } else {
         res[p.trim()] = null;
       }
@@ -143,7 +153,7 @@ export function compactEncode(obj: unknown): string {
 
     if (typeof first !== "object" || Array.isArray(first)) {
       // Scalar list
-      return "[" + obj.map(escapeValue).join(",") + "]";
+      return "[" + obj.map(x => escapeValue(x)).join(",") + "]";
     }
 
     // Collect field keys
@@ -185,13 +195,27 @@ export function compactEncode(obj: unknown): string {
   return escapeValue(obj);
 }
 
-export function compactDecode(text: string): unknown {
+export function compactDecode(
+  text: string,
+  options?: { maxDepth?: number; maxCollectionSize?: number; maxPayloadBytes?: number }
+): unknown {
   if (!text) return null;
+  const maxDepth = options?.maxDepth ?? DEFAULT_MAX_DEPTH;
+  const maxCollectionSize = options?.maxCollectionSize ?? DEFAULT_MAX_COLLECTION_SIZE;
+  const maxPayloadBytes = options?.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
+
+  if (text.length * 2 > maxPayloadBytes) {
+    throw new Error(`Payload size exceeds maximum allowed bytes: ${maxPayloadBytes}`);
+  }
+
   const s = text.trim();
   if (s === "null" || s === "~") return null;
   if (s === "@empty[]") return [];
   if (s.startsWith("@nulls[") && s.endsWith("]")) {
     const count = parseInt(s.substring(7, s.length - 1), 10);
+    if (count > maxCollectionSize) {
+      throw new Error(`Collection size exceeds maximum allowed items: ${maxCollectionSize}`);
+    }
     return isNaN(count) ? [] : new Array(count).fill(null);
   }
 
@@ -200,9 +224,12 @@ export function compactDecode(text: string): unknown {
       const inner = s.substring(1, s.length - 1).trim();
       if (!inner) return [];
       const parts = splitRespectingEscapes(inner, ",");
-      return parts.map(p => unescapeValue(p.trim()));
+      if (parts.length > maxCollectionSize) {
+        throw new Error(`Collection size exceeds maximum allowed items: ${maxCollectionSize}`);
+      }
+      return parts.map(p => unescapeValue(p.trim(), 1, maxDepth));
     }
-    return unescapeValue(s);
+    return unescapeValue(s, 1, maxDepth);
   }
 
   const lines = s.split(/\r?\n/).filter(line => line.length > 0);
@@ -211,6 +238,9 @@ export function compactDecode(text: string): unknown {
   const headerLine = lines[0];
   const fields = splitRespectingEscapes(headerLine.substring(1), ",").map(f => f.trim());
   const rows = lines.slice(1);
+  if (rows.length > maxCollectionSize) {
+    throw new Error(`Collection size exceeds maximum allowed rows: ${maxCollectionSize}`);
+  }
 
   const result: Record<string, unknown>[] = [];
   for (const line of rows) {

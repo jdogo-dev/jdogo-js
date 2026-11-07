@@ -47,4 +47,23 @@ const prompt = jdogo.optimizePrompt("Process data: {{data}}", testData);
 assert(prompt.includes(jdogo.JDOGO_LLM_INSTRUCTION));
 assert(prompt.includes("@id,name,score,active"));
 
+// 5. Security constraints (depth, payload size, collection size)
+let deepObj = "leaf";
+for (let i = 0; i < 70; i++) {
+  deepObj = { child: deepObj };
+}
+assert.throws(() => {
+  jdogo.stringify(deepObj);
+}, /Maximum recursion depth exceeded/);
+
+const oversizedPayload = "@id,name\n1|Alice\n2|Bob";
+assert.throws(() => {
+  jdogo.compactDecode(oversizedPayload, { maxPayloadBytes: 10 });
+}, /Payload size exceeds/);
+
+assert.throws(() => {
+  jdogo.compactDecode(oversizedPayload, { maxCollectionSize: 1 });
+}, /Collection size exceeds/);
+
 console.log("All TypeScript SDK tests passed successfully!");
+

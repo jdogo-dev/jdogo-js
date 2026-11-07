@@ -40,7 +40,7 @@ function typedEncode(obj) {
         }
         if (typeof first !== "object" || Array.isArray(first)) {
             const t = inferType(first);
-            const items = obj.map(compact_1.escapeValue);
+            const items = obj.map(x => (0, compact_1.escapeValue)(x));
             return `${MAGIC_HEADER} @type list<${t}>\n[` + items.join(",") + "]";
         }
         const fieldsMap = new Map();
@@ -85,9 +85,14 @@ function typedEncode(obj) {
     const t = inferType(obj);
     return `${MAGIC_HEADER} @type ${t}\n` + (0, compact_1.escapeValue)(obj);
 }
-function typedDecode(text) {
+function typedDecode(text, options = {}) {
     if (!text)
         return null;
+    const maxPayload = options.maxPayloadBytes ?? compact_1.DEFAULT_MAX_PAYLOAD_BYTES;
+    const maxCollection = options.maxCollectionSize ?? compact_1.DEFAULT_MAX_COLLECTION_SIZE;
+    if (new TextEncoder().encode(text).length > maxPayload) {
+        throw new Error(`Payload size exceeds maximum allowed limit of ${maxPayload} bytes`);
+    }
     let s = text.trim();
     if (s.startsWith(MAGIC_HEADER)) {
         s = s.substring(MAGIC_HEADER.length).trim();
@@ -100,6 +105,9 @@ function typedDecode(text) {
         const match = s.split("count=");
         if (match.length > 1) {
             const count = parseInt(match[1].split(/\s+/)[0], 10);
+            if (count > maxCollection) {
+                throw new Error(`Collection size ${count} exceeds maximum allowed limit of ${maxCollection}`);
+            }
             return isNaN(count) ? [] : new Array(count).fill(null);
         }
         return [];
@@ -114,6 +122,9 @@ function typedDecode(text) {
             if (!inner)
                 return [];
             const parts = (0, compact_1.splitRespectingEscapes)(inner, ",");
+            if (parts.length > maxCollection) {
+                throw new Error(`Collection size ${parts.length} exceeds maximum allowed limit of ${maxCollection}`);
+            }
             return parts.map(p => (0, compact_1.unescapeValue)(p.trim()));
         }
         return (0, compact_1.unescapeValue)(rest);
@@ -125,6 +136,9 @@ function typedDecode(text) {
     const fieldsWithTypes = (0, compact_1.splitRespectingEscapes)(fieldLine, ",").map(f => f.trim());
     const fieldNames = fieldsWithTypes.map(f => (f.includes(":") ? f.split(":")[0].trim() : f));
     const rows = lines.slice(1);
+    if (rows.length > maxCollection) {
+        throw new Error(`Collection size ${rows.length} exceeds maximum allowed limit of ${maxCollection}`);
+    }
     const result = [];
     for (const line of rows) {
         if (line === "null") {
