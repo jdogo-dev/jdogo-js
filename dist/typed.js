@@ -1,10 +1,13 @@
 "use strict";
+/**
+ * JDogo Typed Format Encoder and Decoder for TypeScript / JavaScript.
+ */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.typedDecode = exports.typedEncode = exports.inferType = void 0;
-
+exports.inferType = inferType;
+exports.typedEncode = typedEncode;
+exports.typedDecode = typedDecode;
 const compact_1 = require("./compact");
 const MAGIC_HEADER = "!JDOGO/2 @mode TYPED";
-
 function inferType(val) {
     if (val === null || val === undefined)
         return "any";
@@ -23,8 +26,6 @@ function inferType(val) {
         return "map";
     return "string";
 }
-exports.inferType = inferType;
-
 function typedEncode(obj) {
     if (obj === null || obj === undefined) {
         return `${MAGIC_HEADER}\nnull`;
@@ -84,8 +85,6 @@ function typedEncode(obj) {
     const t = inferType(obj);
     return `${MAGIC_HEADER} @type ${t}\n` + (0, compact_1.escapeValue)(obj);
 }
-exports.typedEncode = typedEncode;
-
 function typedDecode(text) {
     if (!text)
         return null;
@@ -142,4 +141,3 @@ function typedDecode(text) {
     }
     return result.length > 1 ? result : (result.length === 1 ? result[0] : []);
 }
-exports.typedDecode = typedDecode;

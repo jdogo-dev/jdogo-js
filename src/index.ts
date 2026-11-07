@@ -6,6 +6,7 @@
 export * from "./compact";
 export * from "./typed";
 export * from "./optimizer";
+export * from "./streaming";
 
 import { compactEncode, compactDecode } from "./compact";
 import { typedEncode, typedDecode } from "./typed";

@@ -1,7 +1,13 @@
 "use strict";
+/**
+ * JDogo Compact Format Encoder and Decoder for TypeScript / JavaScript.
+ */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.compactDecode = exports.compactEncode = exports.unescapeValue = exports.splitRespectingEscapes = exports.escapeValue = void 0;
-
+exports.escapeValue = escapeValue;
+exports.splitRespectingEscapes = splitRespectingEscapes;
+exports.unescapeValue = unescapeValue;
+exports.compactEncode = compactEncode;
+exports.compactDecode = compactDecode;
 function escapeValue(val) {
     if (val === null || val === undefined) {
         return "~";
@@ -32,8 +38,6 @@ function escapeValue(val) {
         .replace(/\n/g, "\\n")
         .replace(/\r/g, "\\r");
 }
-exports.escapeValue = escapeValue;
-
 function splitRespectingEscapes(s, delim) {
     const parts = [];
     let current = [];
@@ -71,8 +75,6 @@ function splitRespectingEscapes(s, delim) {
     parts.push(current.join(""));
     return parts;
 }
-exports.splitRespectingEscapes = splitRespectingEscapes;
-
 function unescapeValue(token) {
     if (token === null || token === undefined || token === "" || token === "~" || token === "null") {
         return null;
@@ -83,11 +85,13 @@ function unescapeValue(token) {
         return true;
     if (token === "false")
         return false;
+    // Numbers
     if (/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(token)) {
         const num = Number(token);
         if (!isNaN(num))
             return num;
     }
+    // Bracket array
     if (token.startsWith("[") && token.endsWith("]")) {
         const inner = token.substring(1, token.length - 1).trim();
         if (!inner)
@@ -95,6 +99,7 @@ function unescapeValue(token) {
         const parts = splitRespectingEscapes(inner, ",");
         return parts.map(p => unescapeValue(p.trim()));
     }
+    // Brace object
     if (token.startsWith("{") && token.endsWith("}")) {
         const inner = token.substring(1, token.length - 1).trim();
         if (!inner)
@@ -112,6 +117,7 @@ function unescapeValue(token) {
         }
         return res;
     }
+    // String unescaping
     const out = [];
     let i = 0;
     const n = token.length;
@@ -140,8 +146,6 @@ function unescapeValue(token) {
     }
     return out.join("");
 }
-exports.unescapeValue = unescapeValue;
-
 function compactEncode(obj) {
     if (obj === null || obj === undefined) {
         return "null";
@@ -154,8 +158,10 @@ function compactEncode(obj) {
             return `@nulls[${obj.length}]`;
         }
         if (typeof first !== "object" || Array.isArray(first)) {
+            // Scalar list
             return "[" + obj.map(escapeValue).join(",") + "]";
         }
+        // Collect field keys
         const fieldSet = new Set();
         const fields = [];
         for (const item of obj) {
@@ -192,8 +198,6 @@ function compactEncode(obj) {
     }
     return escapeValue(obj);
 }
-exports.compactEncode = compactEncode;
-
 function compactDecode(text) {
     if (!text)
         return null;
@@ -238,4 +242,3 @@ function compactDecode(text) {
     }
     return result.length > 1 ? result : (result.length === 1 ? result[0] : []);
 }
-exports.compactDecode = compactDecode;
