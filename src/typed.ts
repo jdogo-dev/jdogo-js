@@ -2,7 +2,13 @@
  * JDogo Typed Format Encoder and Decoder for TypeScript / JavaScript.
  */
 
-import { escapeValue, unescapeValue, splitRespectingEscapes } from "./compact";
+import {
+  escapeValue,
+  unescapeValue,
+  splitRespectingEscapes,
+  DEFAULT_MAX_PAYLOAD_BYTES,
+  DEFAULT_MAX_COLLECTION_SIZE
+} from "./compact";
 
 const MAGIC_HEADER = "!JDOGO/2 @mode TYPED";
 
@@ -36,7 +42,7 @@ export function typedEncode(obj: unknown): string {
 
     if (typeof first !== "object" || Array.isArray(first)) {
       const t = inferType(first);
-      const items = obj.map(escapeValue);
+      const items = obj.map(x => escapeValue(x));
       return `${MAGIC_HEADER} @type list<${t}>\n[` + items.join(",") + "]";
     }
 
@@ -85,8 +91,18 @@ export function typedEncode(obj: unknown): string {
   return `${MAGIC_HEADER} @type ${t}\n` + escapeValue(obj);
 }
 
-export function typedDecode(text: string): unknown {
+export function typedDecode(
+  text: string,
+  options: { maxPayloadBytes?: number; maxCollectionSize?: number } = {}
+): unknown {
   if (!text) return null;
+  const maxPayload = options.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
+  const maxCollection = options.maxCollectionSize ?? DEFAULT_MAX_COLLECTION_SIZE;
+
+  if (new TextEncoder().encode(text).length > maxPayload) {
+    throw new Error(`Payload size exceeds maximum allowed limit of ${maxPayload} bytes`);
+  }
+
   let s = text.trim();
   if (s.startsWith(MAGIC_HEADER)) {
     s = s.substring(MAGIC_HEADER.length).trim();
@@ -98,6 +114,9 @@ export function typedDecode(text: string): unknown {
     const match = s.split("count=");
     if (match.length > 1) {
       const count = parseInt(match[1].split(/\s+/)[0], 10);
+      if (count > maxCollection) {
+        throw new Error(`Collection size ${count} exceeds maximum allowed limit of ${maxCollection}`);
+      }
       return isNaN(count) ? [] : new Array(count).fill(null);
     }
     return [];
@@ -112,6 +131,9 @@ export function typedDecode(text: string): unknown {
       const inner = rest.substring(1, rest.length - 1).trim();
       if (!inner) return [];
       const parts = splitRespectingEscapes(inner, ",");
+      if (parts.length > maxCollection) {
+        throw new Error(`Collection size ${parts.length} exceeds maximum allowed limit of ${maxCollection}`);
+      }
       return parts.map(p => unescapeValue(p.trim()));
     }
     return unescapeValue(rest);
@@ -126,6 +148,9 @@ export function typedDecode(text: string): unknown {
   const fieldNames = fieldsWithTypes.map(f => (f.includes(":") ? f.split(":")[0].trim() : f));
 
   const rows = lines.slice(1);
+  if (rows.length > maxCollection) {
+    throw new Error(`Collection size ${rows.length} exceeds maximum allowed limit of ${maxCollection}`);
+  }
   const result: Record<string, unknown>[] = [];
   for (const line of rows) {
     if (line === "null") {
