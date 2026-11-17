@@ -93,7 +93,7 @@ function needsQuoteValue(s, inWrap, top) {
         if (unsafeChar(s[i], inWrap))
             return true;
     }
-    if (s === "~" || s === "true" || s === "false" || s === "null")
+    if (s === "~" || s === "true" || s === "false" || s === "null" || s === "^")
         return true;
     return looksNumeric(s);
 }
@@ -448,11 +448,29 @@ function writeFields(fields, m, started, inWrap) {
                 out += ",";
             started[0] = true;
             if (v !== ABSENT) {
-                out += writeLeaf(f, v, inWrap);
+                if (!inWrap && f.kind === ANY && f.prevVal !== undefined && f.prevVal !== null && v === f.prevVal && isRepeatShorter(v)) {
+                    out += "^";
+                }
+                else {
+                    out += writeLeaf(f, v, inWrap);
+                    f.prevVal = v;
+                }
             }
         }
     }
     return out;
+}
+function isRepeatShorter(v) {
+    if (typeof v === "string") {
+        return v.length > 1 || needsQuoteValue(v, false, false);
+    }
+    if (typeof v === "boolean")
+        return true;
+    if (typeof v === "number" || typeof v === "bigint") {
+        const n = Number(v);
+        return n <= -10 || n >= 10;
+    }
+    return false;
 }
 function writeLeaf(f, v, inWrap) {
     if (f.kind === DICT) {
@@ -480,6 +498,10 @@ function writeLeaf(f, v, inWrap) {
     return writeInline(v, inWrap, false);
 }
 function encodeTable(prefix, fields, maps, keys) {
+    for (const f of fields) {
+        f.prev = undefined;
+        f.prevVal = undefined;
+    }
     let out = prefix + writeHeaderSpecs(fields);
     for (let i = 0; i < maps.length; i++) {
         out += "\n";
@@ -954,7 +976,18 @@ function parseLeaf(c, f, inWrap) {
         const num = Number(cur);
         return Number.isSafeInteger(num) ? num : cur;
     }
-    return parseValue(c, inWrap);
+    if (!inWrap && c.peek() === "^") {
+        const p = c.p;
+        const nextChar = p + 1 < c.s.length ? c.s[p + 1] : "";
+        if (p + 1 >= c.s.length || nextChar === "," || nextChar === "]" || nextChar === "}" || nextChar === ";" || nextChar === "\n" || nextChar === "\r" || (inWrap && nextChar === ")")) {
+            c.p++;
+            return f.prevVal;
+        }
+    }
+    const v = parseValue(c, inWrap);
+    if (v !== ABSENT)
+        f.prevVal = v;
+    return v;
 }
 function decode(text, maxDepth = 64, maxCollection = 100000) {
     let end = text.length;
@@ -1006,6 +1039,10 @@ function decode(text, maxDepth = 64, maxCollection = 100000) {
         c.p = 3;
     }
     const fields = parseSpecs(c);
+    for (const f of fields) {
+        f.prev = undefined;
+        f.prevVal = undefined;
+    }
     if (mode === 0) {
         const rows = [];
         while (!c.eof()) {
