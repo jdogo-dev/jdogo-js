@@ -7,6 +7,7 @@ export * from "./compact";
 export * from "./typed";
 export * from "./optimizer";
 export * from "./streaming";
+export * from "./vercel";
 
 import { compactEncode, compactDecode } from "./compact";
 import { typedEncode, typedDecode } from "./typed";
