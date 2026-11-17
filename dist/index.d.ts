@@ -7,5 +7,7 @@ export * from "./typed";
 export * from "./optimizer";
 export * from "./streaming";
 export * from "./vercel";
+export * as doc from "./doc";
+export { encode as docEncode, decode as docDecode } from "./doc";
 export declare function stringify(obj: unknown, mode?: "compact" | "typed"): string;
 export declare function parse(text: string): unknown;
