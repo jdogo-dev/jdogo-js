@@ -96,4 +96,20 @@ assert.deepStrictEqual(jdogo.parse("@id,name\n1|Alice\n2|Bob"), [
   { id: 2, name: "Bob" }
 ]);
 
+// 10. Repeat syntax (^)
+const repeatWire = "@id,city,state\n1,Austin,TX\n2,^,^\n3,Dallas,^\n";
+assert.deepStrictEqual(jdogo.docDecode(repeatWire), [
+  { id: 1, city: "Austin", state: "TX" },
+  { id: 2, city: "Austin", state: "TX" },
+  { id: 3, city: "Dallas", state: "TX" }
+]);
+const repeatData = [
+  { id: 10, dept: "Engineering", city: "Austin" },
+  { id: 20, dept: "Engineering", city: "Austin" },
+  { id: 30, dept: "Marketing", city: "Austin" }
+];
+const repEnc = jdogo.docEncode(repeatData);
+assert(repEnc.includes("^"));
+assert.deepStrictEqual(jdogo.docDecode(repEnc), repeatData);
+
 console.log("ALL JDogo 2.0 Document Codec TypeScript tests passed!");
