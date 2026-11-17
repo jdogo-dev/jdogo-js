@@ -9,6 +9,7 @@ exports.splitRespectingEscapes = splitRespectingEscapes;
 exports.unescapeValue = unescapeValue;
 exports.compactEncode = compactEncode;
 exports.compactDecode = compactDecode;
+const doc_1 = require("./doc");
 exports.DEFAULT_MAX_DEPTH = 64;
 exports.DEFAULT_MAX_COLLECTION_SIZE = 100000;
 exports.DEFAULT_MAX_PAYLOAD_BYTES = 50 * 1024 * 1024;
@@ -245,6 +246,16 @@ function compactDecode(text, options) {
     const lines = s.split(/\r?\n/).filter(line => line.length > 0);
     if (lines.length === 0)
         return null;
+    // Check if JDogo 2.0 DocCodec format (e.g. no pipe delimiter in rows, or special header indicators)
+    const isPipeDelimited = lines.length > 1 && lines.slice(1).some(line => line.includes("|"));
+    if (!isPipeDelimited) {
+        try {
+            return (0, doc_1.decode)(s, maxDepth, maxCollectionSize);
+        }
+        catch {
+            // Fall back to legacy parser
+        }
+    }
     const headerLine = lines[0];
     const fields = splitRespectingEscapes(headerLine.substring(1), ",").map(f => f.trim());
     const rows = lines.slice(1);

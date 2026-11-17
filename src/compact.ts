@@ -2,6 +2,8 @@
  * JDogo Compact Format Encoder and Decoder for TypeScript / JavaScript.
  */
 
+import { decode as docDecode } from "./doc";
+
 export const DEFAULT_MAX_DEPTH = 64;
 export const DEFAULT_MAX_COLLECTION_SIZE = 100_000;
 export const DEFAULT_MAX_PAYLOAD_BYTES = 50 * 1024 * 1024;
@@ -234,6 +236,16 @@ export function compactDecode(
 
   const lines = s.split(/\r?\n/).filter(line => line.length > 0);
   if (lines.length === 0) return null;
+
+  // Check if JDogo 2.0 DocCodec format (e.g. no pipe delimiter in rows, or special header indicators)
+  const isPipeDelimited = lines.length > 1 && lines.slice(1).some(line => line.includes("|"));
+  if (!isPipeDelimited) {
+    try {
+      return docDecode(s, maxDepth, maxCollectionSize);
+    } catch {
+      // Fall back to legacy parser
+    }
+  }
 
   const headerLine = lines[0];
   const fields = splitRespectingEscapes(headerLine.substring(1), ",").map(f => f.trim());

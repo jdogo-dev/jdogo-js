@@ -6,7 +6,7 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
-    "test": "node tests/roundtrip.test.js && node tests/vercel.test.js"
+    "test": "node tests/roundtrip.test.js && node tests/doc.test.js && node tests/streaming.test.js && node tests/vercel.test.js"
   },
   "keywords": [
     "jdogo",

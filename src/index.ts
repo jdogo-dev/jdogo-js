@@ -8,6 +8,8 @@ export * from "./typed";
 export * from "./optimizer";
 export * from "./streaming";
 export * from "./vercel";
+export * as doc from "./doc";
+export { encode as docEncode, decode as docDecode } from "./doc";
 
 import { compactEncode, compactDecode } from "./compact";
 import { typedEncode, typedDecode } from "./typed";
