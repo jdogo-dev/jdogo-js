@@ -24,6 +24,7 @@ __exportStar(require("./compact"), exports);
 __exportStar(require("./typed"), exports);
 __exportStar(require("./optimizer"), exports);
 __exportStar(require("./streaming"), exports);
+__exportStar(require("./vercel"), exports);
 const compact_1 = require("./compact");
 const typed_1 = require("./typed");
 function stringify(obj, mode = "compact") {
