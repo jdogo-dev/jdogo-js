@@ -8,6 +8,9 @@ export * from "./typed";
 export * from "./optimizer";
 export * from "./streaming";
 export * from "./vercel";
+export * from "./ai";
+export * from "./middleware";
+export * from "./cli";
 export * as doc from "./doc";
 export { encode as docEncode, decode as docDecode } from "./doc";
 

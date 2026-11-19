@@ -4,9 +4,12 @@
   "description": "Ultra-compact, LLM-optimized serialization format and context management SDK for TypeScript/JavaScript",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "jdogo": "./bin/jdogo.js"
+  },
   "scripts": {
     "build": "tsc",
-    "test": "node tests/roundtrip.test.js && node tests/doc.test.js && node tests/streaming.test.js && node tests/vercel.test.js && node tests/conformance.test.js"
+    "test": "node tests/roundtrip.test.js && node tests/doc.test.js && node tests/streaming.test.js && node tests/vercel.test.js && node tests/conformance.test.js && node tests/cli_ai.test.js"
   },
   "keywords": [
     "jdogo",
