@@ -40,9 +40,10 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.docDecode = exports.docEncode = exports.doc = void 0;
+exports.JDogo = exports.docDecode = exports.docEncode = exports.doc = void 0;
 exports.stringify = stringify;
 exports.parse = parse;
+exports.toColumnar = toColumnar;
 __exportStar(require("./compact"), exports);
 __exportStar(require("./typed"), exports);
 __exportStar(require("./optimizer"), exports);
@@ -63,3 +64,26 @@ function parse(text) {
     }
     return (0, compact_1.compactDecode)(text);
 }
+function toColumnar(text) {
+    const rows = parse(text);
+    if (!Array.isArray(rows) || rows.length === 0 || typeof rows[0] !== "object" || rows[0] === null) {
+        return {};
+    }
+    const cols = Object.keys(rows[0]);
+    const res = {};
+    for (const c of cols)
+        res[c] = [];
+    for (const r of rows) {
+        for (const c of cols) {
+            res[c].push(r[c]);
+        }
+    }
+    return res;
+}
+exports.JDogo = {
+    encode: (obj, mode = "compact") => stringify(obj, mode),
+    decode: (text) => parse(text),
+    toColumnar,
+    stringify,
+    parse
+};

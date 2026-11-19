@@ -24,3 +24,30 @@ export function parse(text: string): unknown {
   }
   return compactDecode(text);
 }
+
+export function toColumnar(text: string): Record<string, unknown[]> {
+  const rows = parse(text);
+  if (!Array.isArray(rows) || rows.length === 0 || typeof rows[0] !== "object" || rows[0] === null) {
+    return {};
+  }
+  const cols = Object.keys(rows[0]);
+  const res: Record<string, unknown[]> = {};
+  for (const c of cols) res[c] = [];
+  for (const r of rows) {
+    for (const c of cols) {
+      res[c].push((r as Record<string, unknown>)[c]);
+    }
+  }
+  return res;
+}
+
+export const JDogo = {
+  encode: (obj: unknown, mode: "compact" | "typed" = "compact"): string => stringify(obj, mode),
+  decode: (text: string): unknown => parse(text),
+  toColumnar,
+  stringify,
+  parse
+};
+
+
+
