@@ -1,0 +1,87 @@
+/**
+ * Drop-in Web Framework Middleware & Response Helpers for JDogo (TypeScript).
+ * Supports Express, Next.js App Router, Fastify, and Web standard Fetch API.
+ */
+
+import { compactEncode, compactDecode } from "./compact";
+import { typedEncode, typedDecode } from "./typed";
+
+export const APPLICATION_JDOGO = "application/jdogo";
+export const APPLICATION_JDOGO_COMPACT = "application/jdogo+compact";
+export const APPLICATION_JDOGO_TYPED = "application/jdogo+typed";
+
+export function isJDogoMediaType(mediaType?: string | null): boolean {
+  if (!mediaType) return false;
+  const mt = mediaType.toLowerCase();
+  return (
+    mt.includes(APPLICATION_JDOGO) ||
+    mt.includes(APPLICATION_JDOGO_COMPACT) ||
+    mt.includes(APPLICATION_JDOGO_TYPED)
+  );
+}
+
+export function parseJDogoBody(text: string, mediaType?: string): unknown {
+  if ((mediaType && mediaType.includes("typed")) || text.trim().startsWith("!JDOGO/2")) {
+    return typedDecode(text);
+  }
+  return compactDecode(text);
+}
+
+export function formatJDogoBody(data: unknown, mode: "compact" | "typed" = "compact"): string {
+  return mode === "typed" ? typedEncode(data) : compactEncode(data);
+}
+
+/**
+ * Express middleware for transparent JDogo negotiation.
+ * - Parses incoming application/jdogo request bodies into req.body
+ * - Serializes outgoing res.json calls to JDogo when Accept: application/jdogo is present.
+ */
+export function jdogoExpressMiddleware(options: { defaultMode?: "compact" | "typed" } = {}) {
+  const defaultMode = options.defaultMode || "compact";
+
+  return function (req: any, res: any, next: (err?: any) => void) {
+    const contentType = req.headers["content-type"];
+    if (isJDogoMediaType(contentType) && typeof req.body === "string") {
+      try {
+        req.body = parseJDogoBody(req.body, contentType);
+      } catch (e) {
+        // Fallback or leave as string
+      }
+    }
+
+    const accept = req.headers["accept"] || "";
+    if (isJDogoMediaType(accept)) {
+      const originalJson = res.json.bind(res);
+      res.json = function (obj: unknown) {
+        const mode = accept.includes("typed") ? "typed" : defaultMode;
+        const jdogoText = formatJDogoBody(obj, mode);
+        res.setHeader("Content-Type", `${APPLICATION_JDOGO}; charset=utf-8`);
+        res.setHeader("X-Serialized-By", "JDogo-2.0");
+        return res.send(jdogoText);
+      };
+    }
+
+    next();
+  };
+}
+
+/**
+ * Creates a standard Web Response object formatted with JDogo.
+ * Designed for Next.js App Router (route.ts), Remix, Cloudflare Workers, or vanilla Fetch API.
+ */
+export function jdogoResponse(
+  data: unknown,
+  init?: ResponseInit & { mode?: "compact" | "typed" }
+): Response {
+  const mode = init?.mode || "compact";
+  const bodyText = formatJDogoBody(data, mode);
+  const headers = new Headers(init?.headers);
+  headers.set("Content-Type", `${APPLICATION_JDOGO}; charset=utf-8`);
+  headers.set("X-Serialized-By", "JDogo-2.0");
+
+  return new Response(bodyText, {
+    status: init?.status ?? 200,
+    statusText: init?.statusText,
+    headers
+  });
+}
