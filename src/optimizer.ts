@@ -22,11 +22,12 @@ export interface SavingsReport {
   jdogoTokens: number;
   byteReductionPct: number;
   tokenReductionPct: number;
+  measurementMethod: "ESTIMATED_HEURISTIC";
   jdogoPayload: string;
 }
 
 export function calculateSavings(jsonData: unknown, mode: "compact" | "typed" = "compact"): SavingsReport {
-  const jsonStr = typeof jsonData === "string" ? jsonData : JSON.stringify(jsonData, null, 2);
+  const jsonStr = typeof jsonData === "string" ? jsonData : JSON.stringify(jsonData);
   const obj = typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
 
   const jdogoStr = mode === "compact" ? compactEncode(obj) : typedEncode(obj);
@@ -48,6 +49,7 @@ export function calculateSavings(jsonData: unknown, mode: "compact" | "typed" = 
     jdogoTokens,
     byteReductionPct,
     tokenReductionPct,
+    measurementMethod: "ESTIMATED_HEURISTIC",
     jdogoPayload: jdogoStr
   };
 }
