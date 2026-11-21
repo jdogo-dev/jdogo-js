@@ -18,7 +18,7 @@ function estimateTokens(text) {
     return Math.max(1, Math.floor(text.length / 3.8));
 }
 function calculateSavings(jsonData, mode = "compact") {
-    const jsonStr = typeof jsonData === "string" ? jsonData : JSON.stringify(jsonData, null, 2);
+    const jsonStr = typeof jsonData === "string" ? jsonData : JSON.stringify(jsonData);
     const obj = typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
     const jdogoStr = mode === "compact" ? (0, compact_1.compactEncode)(obj) : (0, typed_1.typedEncode)(obj);
     const encoder = new TextEncoder();
@@ -35,6 +35,7 @@ function calculateSavings(jsonData, mode = "compact") {
         jdogoTokens,
         byteReductionPct,
         tokenReductionPct,
+        measurementMethod: "ESTIMATED_HEURISTIC",
         jdogoPayload: jdogoStr
     };
 }

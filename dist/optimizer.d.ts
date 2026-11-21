@@ -10,6 +10,7 @@ export interface SavingsReport {
     jdogoTokens: number;
     byteReductionPct: number;
     tokenReductionPct: number;
+    measurementMethod: "ESTIMATED_HEURISTIC";
     jdogoPayload: string;
 }
 export declare function calculateSavings(jsonData: unknown, mode?: "compact" | "typed"): SavingsReport;
