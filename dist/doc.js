@@ -9,6 +9,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.encode = encode;
 exports.decode = decode;
+exports.iterDecode = iterDecode;
 const ABSENT = Symbol("ABSENT");
 const ANY = 0;
 const OBJ = 1;
@@ -1179,4 +1180,129 @@ function decode(text, maxDepth = 64, maxCollection = 100000) {
         map[key] = row;
     }
     return map;
+}
+function* iterDecode(text, maxDepth = 64) {
+    let end = text.length;
+    while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r"))
+        end--;
+    const s = end === text.length ? text : text.slice(0, end);
+    if (!s)
+        return;
+    const c = new Cursor(s, maxDepth, 100000000);
+    if (s[0] !== "@") {
+        const v = parseValue(c, false);
+        if (v === ABSENT)
+            throw c.err("empty value");
+        if (!c.eof())
+            throw c.err("unexpected trailing data");
+        if (Array.isArray(v)) {
+            for (const item of v)
+                yield item;
+        }
+        else {
+            yield v;
+        }
+        return;
+    }
+    c.p = 1;
+    if (s.startsWith(":", 1)) {
+        const dense = [];
+        c.p = 2;
+        while (!c.eof() && c.peek() !== "\n") {
+            if (dense.length > 0)
+                c.expect(",");
+            const st = c.p;
+            while (!c.eof() && c.peek() !== "," && c.peek() !== "\n")
+                c.p++;
+            const name = c.s.slice(st, c.p);
+            if (!name)
+                throw c.err("empty dense column name");
+            dense.push(name);
+        }
+        while (!c.eof()) {
+            c.expect("\n");
+            const row = {};
+            dense.forEach((name, i) => {
+                if (i > 0)
+                    c.expect(",");
+                row[name] = readHybridScalar(c, true);
+            });
+            let first = dense.length === 0;
+            while (!c.eof() && c.peek() !== "\n") {
+                if (!first)
+                    c.expect(" ");
+                first = false;
+                const st = c.p;
+                while (!c.eof() && c.peek() !== "=" && c.peek() !== " " && c.peek() !== "\n")
+                    c.p++;
+                const key = c.s.slice(st, c.p);
+                if (!key)
+                    throw c.err("empty field name");
+                c.expect("=");
+                row[key] = readHybridScalar(c, false);
+            }
+            yield row;
+        }
+        return;
+    }
+    if (s.startsWith("[]", 1)) {
+        c.p = 3;
+        while (!c.eof()) {
+            c.expect("\n");
+            const row = [];
+            while (true) {
+                const v = parseValue(c, false);
+                if (v === ABSENT)
+                    throw c.err("empty matrix cell");
+                row.push(v);
+                if (!c.eof() && c.peek() === ",") {
+                    c.p++;
+                    continue;
+                }
+                break;
+            }
+            yield row;
+        }
+        return;
+    }
+    let mode = 0; // 0 list, 1 single object, 2 keyed map
+    if (s.startsWith("=", 1)) {
+        mode = 1;
+        c.p = 2;
+    }
+    else if (s.startsWith("{}", 1)) {
+        mode = 2;
+        c.p = 3;
+    }
+    const fields = parseSpecs(c);
+    for (const f of fields) {
+        f.prev = undefined;
+        f.prevVal = undefined;
+    }
+    if (mode === 0) {
+        while (!c.eof()) {
+            c.expect("\n");
+            const row = {};
+            parseFields(c, fields, row, [false], false);
+            yield row;
+        }
+        return;
+    }
+    if (mode === 1) {
+        if (!c.eof()) {
+            c.expect("\n");
+            const obj = {};
+            parseFields(c, fields, obj, [false], false);
+            yield obj;
+        }
+        return;
+    }
+    // mode 2: keyed
+    while (!c.eof()) {
+        c.expect("\n");
+        const key = c.peek() === '"' ? parseQuoted(c) : parseToken(c, false);
+        const row = {};
+        parseFields(c, fields, row, [true], false);
+        yield [key, row];
+    }
 }

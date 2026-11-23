@@ -7,3 +7,4 @@
  */
 export declare function encode(v: unknown): string;
 export declare function decode(text: string, maxDepth?: number, maxCollection?: number): unknown;
+export declare function iterDecode(text: string, maxDepth?: number): Generator<unknown>;
