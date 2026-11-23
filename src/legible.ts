@@ -53,7 +53,7 @@ function isWhitespace(c: string): boolean {
 }
 
 function isInt(v: unknown): v is number {
-  return typeof v === "number" && Number.isInteger(v);
+  return typeof v === "number" && Number.isInteger(v) && Math.abs(v) < 1e15 && !Object.is(v, -0);
 }
 
 function jtype(v: unknown): string {
@@ -190,6 +190,7 @@ function writeKey(k: string): string {
 
 /** DocEscaper.appendNumToken */
 function numToken(n: number): string {
+  if (Object.is(n, -0)) return "-0.0";
   if (isInt(n)) return String(n);
   if (!Number.isFinite(n)) return quote("null");
   const s = javaDoubleString(n);
@@ -199,7 +200,7 @@ function numToken(n: number): string {
 }
 
 function intString(n: number): string {
-  return Object.is(n, -0) ? "0" : Math.abs(n) < 1e21 ? n.toFixed(0) : BigInt(n).toString();
+  return String(n);
 }
 
 function writeInline(v: unknown, inWrap: boolean, top: boolean): string {
@@ -852,6 +853,10 @@ interface Spec {
   sub: Spec[];
 }
 
+function formatCellName(name: string): string {
+  return name.includes(",") ? "\"" + name + "\"" : name;
+}
+
 function describe(specs: Spec[], cells: string[], notes: string[]): boolean {
   let nested = false;
   for (const s of specs) {
@@ -864,7 +869,7 @@ function describe(specs: Spec[], cells: string[], notes: string[]): boolean {
       describe(s.sub, cells, notes);
       continue;
     }
-    cells.push(s.name);
+    cells.push(formatCellName(s.name));
     if (s.kind === 1) {
       nested = true;
       const sub: string[] = [];

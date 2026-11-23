@@ -53,7 +53,7 @@ function isWhitespace(c) {
     return /[\p{Zs}\p{Zl}\p{Zp}]/u.test(c);
 }
 function isInt(v) {
-    return typeof v === "number" && Number.isInteger(v);
+    return typeof v === "number" && Number.isInteger(v) && Math.abs(v) < 1e15 && !Object.is(v, -0);
 }
 function jtype(v) {
     if (v === null || v === undefined)
@@ -223,6 +223,8 @@ function writeKey(k) {
 }
 /** DocEscaper.appendNumToken */
 function numToken(n) {
+    if (Object.is(n, -0))
+        return "-0.0";
     if (isInt(n))
         return String(n);
     if (!Number.isFinite(n))
@@ -235,7 +237,7 @@ function numToken(n) {
     return s;
 }
 function intString(n) {
-    return Object.is(n, -0) ? "0" : Math.abs(n) < 1e21 ? n.toFixed(0) : BigInt(n).toString();
+    return String(n);
 }
 function writeInline(v, inWrap, top) {
     if (v === null || v === undefined)
@@ -991,6 +993,9 @@ function instructionFor(payload) {
     return s;
 }
 const CONST_NOTE = "'col=V' means every row has value V; that column is not repeated in the rows.";
+function formatCellName(name) {
+    return name.includes(",") ? "\"" + name + "\"" : name;
+}
 function describe(specs, cells, notes) {
     let nested = false;
     for (const s of specs) {
@@ -1004,7 +1009,7 @@ function describe(specs, cells, notes) {
             describe(s.sub, cells, notes);
             continue;
         }
-        cells.push(s.name);
+        cells.push(formatCellName(s.name));
         if (s.kind === 1) {
             nested = true;
             const sub = [];
