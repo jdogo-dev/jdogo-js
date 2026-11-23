@@ -80,6 +80,18 @@ function compressContext(contextItems, mode = "compact") {
         }
         return { text: String(item) };
     });
-    const body = mode === "typed" ? (0, typed_1.typedEncode)(extracted) : (0, compact_1.compactEncode)(extracted);
+    let body;
+    if (mode === "auto" || mode === "legible") {
+        body = (0, legible_1.encodeLegibleKeys)(extracted);
+    }
+    else if (mode === "doc") {
+        body = (0, doc_1.encode)(extracted);
+    }
+    else if (mode === "typed") {
+        body = (0, typed_1.typedEncode)(extracted);
+    }
+    else {
+        body = (0, compact_1.compactEncode)(extracted);
+    }
     return `${getSystemPromptHeader()}\n\n[CONTEXT DATA]:\n${body}`;
 }
