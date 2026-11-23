@@ -24,6 +24,10 @@ const toolOut = wrapToolOutput([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" 
 assert(toolOut.includes("@id,name"), "Tool output must include header");
 assert(toolOut.includes("1|Alpha"), "Tool output must include row");
 
+const toolOutAuto = wrapToolOutput([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }], undefined, "auto");
+assert(toolOutAuto.includes("@id,name"), "Auto output must include header");
+assert(toolOutAuto.includes("1,Alpha"), "Auto output must include comma row");
+
 const largeData = Array.from({ length: 100 }, (_, i) => ({ id: i, text: `Item long content description ${i}` }));
 const truncated = wrapToolOutput(largeData, 20);
 assert(truncated.includes("TRUNCATED"), "Should be truncated when exceeding token limit");
