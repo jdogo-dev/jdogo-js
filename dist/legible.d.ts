@@ -29,6 +29,8 @@ export declare function tableRows(data: string): number;
  * On Gemini 2.5 Flash this raised exact counting answers from 20/66 to 29/66 (p = 0.004).
  */
 export declare function layoutCounted(instruction: string, data: string, question: string): string;
+/** True when payload is a simple CSV table without JDogo features. */
+export declare function isPlainTable(payload: string): boolean;
 /** Full prompt for one question over data, in the layout JDogo AUTO sends. */
-export declare function formatPrompt(data: unknown, question: string): string;
+export declare function formatPrompt(data: unknown, question: string, plainCsv?: boolean): string;
 export {};

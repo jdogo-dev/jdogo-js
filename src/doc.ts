@@ -1157,3 +1157,120 @@ export function decode(text: string, maxDepth: number = 64, maxCollection: numbe
   }
   return map;
 }
+
+export function* iterDecode(text: string, maxDepth: number = 64): Generator<unknown> {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
+  const s = end === text.length ? text : text.slice(0, end);
+  if (!s) return;
+
+  const c = new Cursor(s, maxDepth, 100_000_000);
+  if (s[0] !== "@") {
+    const v = parseValue(c, false);
+    if (v === ABSENT) throw c.err("empty value");
+    if (!c.eof()) throw c.err("unexpected trailing data");
+    if (Array.isArray(v)) {
+      for (const item of v) yield item;
+    } else {
+      yield v;
+    }
+    return;
+  }
+
+  c.p = 1;
+  if (s.startsWith(":", 1)) {
+    const dense: string[] = [];
+    c.p = 2;
+    while (!c.eof() && c.peek() !== "\n") {
+      if (dense.length > 0) c.expect(",");
+      const st = c.p;
+      while (!c.eof() && c.peek() !== "," && c.peek() !== "\n") c.p++;
+      const name = c.s.slice(st, c.p);
+      if (!name) throw c.err("empty dense column name");
+      dense.push(name);
+    }
+    while (!c.eof()) {
+      c.expect("\n");
+      const row: Record<string, unknown> = {};
+      dense.forEach((name, i) => {
+        if (i > 0) c.expect(",");
+        row[name] = readHybridScalar(c, true);
+      });
+      let first = dense.length === 0;
+      while (!c.eof() && c.peek() !== "\n") {
+        if (!first) c.expect(" ");
+        first = false;
+        const st = c.p;
+        while (!c.eof() && c.peek() !== "=" && c.peek() !== " " && c.peek() !== "\n") c.p++;
+        const key = c.s.slice(st, c.p);
+        if (!key) throw c.err("empty field name");
+        c.expect("=");
+        row[key] = readHybridScalar(c, false);
+      }
+      yield row;
+    }
+    return;
+  }
+
+  if (s.startsWith("[]", 1)) {
+    c.p = 3;
+    while (!c.eof()) {
+      c.expect("\n");
+      const row: unknown[] = [];
+      while (true) {
+        const v = parseValue(c, false);
+        if (v === ABSENT) throw c.err("empty matrix cell");
+        row.push(v);
+        if (!c.eof() && c.peek() === ",") {
+          c.p++;
+          continue;
+        }
+        break;
+      }
+      yield row;
+    }
+    return;
+  }
+
+  let mode = 0; // 0 list, 1 single object, 2 keyed map
+  if (s.startsWith("=", 1)) {
+    mode = 1;
+    c.p = 2;
+  } else if (s.startsWith("{}", 1)) {
+    mode = 2;
+    c.p = 3;
+  }
+
+  const fields = parseSpecs(c);
+  for (const f of fields) { f.prev = undefined; f.prevVal = undefined; }
+
+  if (mode === 0) {
+    while (!c.eof()) {
+      c.expect("\n");
+      const row: Record<string, unknown> = {};
+      parseFields(c, fields, row, [false], false);
+      yield row;
+    }
+    return;
+  }
+
+  if (mode === 1) {
+    if (!c.eof()) {
+      c.expect("\n");
+      const obj: Record<string, unknown> = {};
+      parseFields(c, fields, obj, [false], false);
+      yield obj;
+    }
+    return;
+  }
+
+  // mode 2: keyed
+  while (!c.eof()) {
+    c.expect("\n");
+    const key = c.peek() === '"' ? parseQuoted(c) : parseToken(c, false);
+    const row: Record<string, unknown> = {};
+    parseFields(c, fields, row, [true], false);
+    yield [key, row];
+  }
+}
+

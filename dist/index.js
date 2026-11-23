@@ -40,7 +40,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.docDecode = exports.docEncode = exports.doc = void 0;
+exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.doc = void 0;
 exports.stringify = stringify;
 exports.parse = parse;
 exports.toColumnar = toColumnar;
@@ -56,6 +56,7 @@ exports.doc = __importStar(require("./doc"));
 var doc_1 = require("./doc");
 Object.defineProperty(exports, "docEncode", { enumerable: true, get: function () { return doc_1.encode; } });
 Object.defineProperty(exports, "docDecode", { enumerable: true, get: function () { return doc_1.decode; } });
+Object.defineProperty(exports, "iterDocDecode", { enumerable: true, get: function () { return doc_1.iterDecode; } });
 const compact_1 = require("./compact");
 const typed_1 = require("./typed");
 function stringify(obj, mode = "compact") {
@@ -96,3 +97,4 @@ Object.defineProperty(exports, "encodeLegibleKeys", { enumerable: true, get: fun
 Object.defineProperty(exports, "encodeLegibleKeysDense", { enumerable: true, get: function () { return legible_1.encodeLegibleKeysDense; } });
 Object.defineProperty(exports, "instructionFor", { enumerable: true, get: function () { return legible_1.instructionFor; } });
 Object.defineProperty(exports, "formatPrompt", { enumerable: true, get: function () { return legible_1.formatPrompt; } });
+Object.defineProperty(exports, "isPlainTable", { enumerable: true, get: function () { return legible_1.isPlainTable; } });

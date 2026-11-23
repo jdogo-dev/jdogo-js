@@ -11,7 +11,7 @@ export * from "./ai";
 export * from "./middleware";
 export * from "./cli";
 export * as doc from "./doc";
-export { encode as docEncode, decode as docDecode } from "./doc";
+export { encode as docEncode, decode as docDecode, iterDecode as iterDocDecode } from "./doc";
 export declare function stringify(obj: unknown, mode?: "compact" | "typed"): string;
 export declare function parse(text: string): unknown;
 export declare function toColumnar(text: string): Record<string, unknown[]>;
@@ -23,4 +23,4 @@ export declare const JDogo: {
     parse: typeof parse;
 };
 export * as legible from "./legible";
-export { encodeLegibleKeys, encodeLegibleKeysDense, instructionFor, formatPrompt } from "./legible";
+export { encodeLegibleKeys, encodeLegibleKeysDense, instructionFor, formatPrompt, isPlainTable } from "./legible";

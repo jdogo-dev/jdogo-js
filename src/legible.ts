@@ -997,8 +997,51 @@ export function layoutCounted(instruction: string, data: string, question: strin
   return (instruction ? instruction + "\n\n" : "") + "Data (" + rows + (rows === 1 ? " row" : " rows") + "):\n" + data + "\n\nQuestion: " + question;
 }
 
+/** True when payload is a simple CSV table without JDogo features. */
+export function isPlainTable(payload: string): boolean {
+  if (!payload || payload.length < 2 || payload[0] !== "@") return false;
+  let end = payload.length;
+  while (end > 0 && (payload[end - 1] === "\n" || payload[end - 1] === "\r")) end--;
+  const s = end === payload.length ? payload : payload.slice(0, end);
+  const nl = s.indexOf("\n");
+  if (nl < 0) return false;
+  const header = s.slice(1, nl);
+  if (!header || header.startsWith(",") || header.endsWith(",") || header.includes(",,")) return false;
+  let cols = 1;
+  for (let i = 0; i < header.length; i++) {
+    const c = header[i];
+    if (c === ",") { cols++; continue; }
+    if (!((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_" || c === "-" || c === ".")) return false;
+  }
+  let lineStart = nl + 1;
+  while (lineStart <= s.length) {
+    let nextNl = s.indexOf("\n", lineStart);
+    if (nextNl < 0) nextNl = s.length;
+    const line = s.slice(lineStart, nextNl);
+    if (!line || line.includes('"') || line.includes("\\")) return false;
+    let cells = 1;
+    let cellStart = 0;
+    for (let i = 0; i <= line.length; i++) {
+      if (i === line.length || line[i] === ",") {
+        const cell = line.slice(cellStart, i);
+        if (!cell || cell === "~") return false;
+        if (i < line.length) cells++;
+        cellStart = i + 1;
+      }
+    }
+    if (cells !== cols) return false;
+    if (nextNl === s.length) break;
+    lineStart = nextNl + 1;
+  }
+  return true;
+}
+
 /** Full prompt for one question over data, in the layout JDogo AUTO sends. */
-export function formatPrompt(data: unknown, question: string): string {
+export function formatPrompt(data: unknown, question: string, plainCsv?: boolean): string {
   const payload = encodeLegibleKeys(data, question);
+  if (plainCsv && isPlainTable(payload)) {
+    return "Data:\n" + payload.slice(1) + "\n\nQuestion: " + question;
+  }
   return layoutCounted(instructionFor(payload), payload, question);
 }
+
