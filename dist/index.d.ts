@@ -22,3 +22,5 @@ export declare const JDogo: {
     stringify: typeof stringify;
     parse: typeof parse;
 };
+export * as legible from "./legible";
+export { encodeLegibleKeys, encodeLegibleKeysDense, instructionFor, formatPrompt } from "./legible";

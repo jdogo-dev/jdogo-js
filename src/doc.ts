@@ -25,6 +25,7 @@ interface Field {
   dict?: string[];
   dictIndex?: Map<string, number>;
   prefix?: string;
+  suffix?: string;
   delta?: boolean;
   prev?: bigint | number;
   prevVal?: unknown;
@@ -662,6 +663,20 @@ function parseQuoted(c: Cursor): string {
   throw c.err("unterminated quoted string");
 }
 
+/**
+ * A bare value runs to the next ',', ']', '}', ';' or line end (and ')' inside a wrap), as in Java:
+ * ':' and brackets inside it are text (timestamps, URLs, "key: value").
+ */
+function parseValueToken(c: Cursor, inWrap: boolean): string {
+  const start = c.p;
+  while (!c.eof()) {
+    const ch = c.peek();
+    if (ch === "," || ch === "\n" || ch === "\r" || ch === "]" || ch === "}" || ch === ";" || (inWrap && ch === ")")) break;
+    c.p++;
+  }
+  return c.s.slice(start, c.p);
+}
+
 function parseToken(c: Cursor, inWrap: boolean): string {
   const start = c.p;
   while (!c.eof()) {
@@ -740,7 +755,7 @@ function parseValue(c: Cursor, inWrap: boolean): unknown {
     return obj;
   }
 
-  const tok = parseToken(c, inWrap);
+  const tok = parseValueToken(c, inWrap);
   if (tok === "~") return null;
   if (tok === "true") return true;
   if (tok === "false") return false;
@@ -776,7 +791,7 @@ function parseSpec(c: Cursor): Field {
     name = parseQuoted(c);
   } else {
     const start = c.p;
-    while (!c.eof() && "{[?=@+^,}\n\r".indexOf(c.peek()) < 0) c.p++;
+    while (!c.eof() && "{[?=@+^$,}\n\r".indexOf(c.peek()) < 0) c.p++;
     name = c.s.slice(start, c.p);
   }
 
@@ -836,26 +851,31 @@ function parseSpec(c: Cursor): Field {
       }
       break;
     }
-    case "^": {
-      c.p++;
-      f.kind = PREFIX;
-      if (!c.eof() && c.peek() === '"') {
-        f.prefix = parseQuoted(c);
-      } else {
-        const start = c.p;
-        while (!c.eof() && "+,}\n\r;".indexOf(c.peek()) < 0) c.p++;
-        f.prefix = c.s.slice(start, c.p);
-      }
-      if (!c.eof() && c.peek() === "+") {
-        c.p++;
-        f.delta = true;
-      }
-      break;
-    }
+    case "^":
+    case "$":
     case "+": {
-      c.p++;
-      f.kind = DELTA;
-      f.delta = true;
+      // Affix modifiers in any order, as the Java codec writes them: ^prefix, $suffix, + (delta).
+      while (!c.eof() && (c.peek() === "^" || c.peek() === "$" || c.peek() === "+")) {
+        const mod = c.peek();
+        c.p++;
+        if (mod === "+") {
+          if (f.kind !== PREFIX) f.kind = DELTA;
+          f.delta = true;
+          continue;
+        }
+        f.kind = PREFIX;
+        let val: string;
+        if (!c.eof() && c.peek() === '"') {
+          val = parseQuoted(c);
+        } else {
+          const stop = "+,}\n\r;" + (mod === "^" ? "$" : "^");
+          const start = c.p;
+          while (!c.eof() && stop.indexOf(c.peek()) < 0) c.p++;
+          val = c.s.slice(start, c.p);
+        }
+        if (mod === "^") f.prefix = val;
+        else f.suffix = val;
+      }
       break;
     }
     default:
@@ -953,16 +973,20 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
     return f.dict?.[idx] ?? idxTok;
   }
   if (f.kind === PREFIX) {
+    if (!c.eof() && c.peek() === "~") {
+      c.p++;
+      return null;
+    }
     if (f.delta) {
       const diffTok = parseToken(c, inWrap);
       const diff = BigInt(diffTok);
       const prev = f.prev !== undefined ? BigInt(f.prev) : 0n;
       const cur = f.prev === undefined ? diff : prev + diff;
       f.prev = cur;
-      return (f.prefix || "") + cur.toString();
+      return (f.prefix || "") + cur.toString() + (f.suffix || "");
     }
-    const suf = c.peek() === '"' ? parseQuoted(c) : parseToken(c, inWrap);
-    return (f.prefix || "") + suf;
+    const mid = c.peek() === '"' ? parseQuoted(c) : parseValueToken(c, inWrap);
+    return (f.prefix || "") + mid + (f.suffix || "");
   }
   if (f.kind === DELTA) {
     const diffTok = parseToken(c, inWrap);
@@ -986,6 +1010,69 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
   return v;
 }
 
+const HYBRID_NUMBER_RE = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/;
+
+function readHybridScalar(c: Cursor, denseCell: boolean): unknown {
+  if (c.eof()) throw c.err("missing value");
+  const ch = c.peek();
+  if (ch === '"') return parseQuoted(c);
+  if (!denseCell && (ch === "{" || ch === "[")) return parseValue(c, false);
+  const start = c.p;
+  while (!c.eof()) {
+    const x = c.peek();
+    if (x === " " || x === "\n" || (denseCell && x === ",")) break;
+    c.p++;
+  }
+  const tok = c.s.slice(start, c.p);
+  if (!tok) throw c.err("empty value");
+  if (tok === "~") return null;
+  if (tok === "true") return true;
+  if (tok === "false") return false;
+  if (HYBRID_NUMBER_RE.test(tok)) {
+    if (/^-?\d+$/.test(tok)) {
+      const num = Number(tok);
+      return Number.isSafeInteger(num) ? num : BigInt(tok);
+    }
+    return Number(tok);
+  }
+  return tok;
+}
+
+/** Hybrid rows: '@:a,b' then per line the a,b cells as CSV, then ' name=value' for each other field. */
+function decodeHybrid(c: Cursor): Array<Record<string, unknown>> {
+  c.p = 2;
+  const dense: string[] = [];
+  while (!c.eof() && c.peek() !== "\n") {
+    const st = c.p;
+    while (!c.eof() && c.peek() !== "," && c.peek() !== "\n") c.p++;
+    dense.push(c.s.slice(st, c.p));
+    if (!c.eof() && c.peek() === ",") c.p++;
+  }
+  const rows: Array<Record<string, unknown>> = [];
+  while (!c.eof()) {
+    c.expect("\n");
+    if (rows.length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
+    const row: Record<string, unknown> = {};
+    dense.forEach((name, i) => {
+      if (i > 0) c.expect(",");
+      row[name] = readHybridScalar(c, true);
+    });
+    let first = dense.length === 0;
+    while (!c.eof() && c.peek() !== "\n") {
+      if (!first) c.expect(" ");
+      first = false;
+      const st = c.p;
+      while (!c.eof() && c.peek() !== "=" && c.peek() !== " " && c.peek() !== "\n") c.p++;
+      const key = c.s.slice(st, c.p);
+      if (!key) throw c.err("empty field name");
+      c.expect("=");
+      row[key] = readHybridScalar(c, false);
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
 export function decode(text: string, maxDepth: number = 64, maxCollection: number = 100_000): unknown {
   let end = text.length;
   while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
@@ -1001,6 +1088,7 @@ export function decode(text: string, maxDepth: number = 64, maxCollection: numbe
   }
 
   c.p = 1;
+  if (s.startsWith(":", 1)) return decodeHybrid(c);
   if (s.startsWith("[]", 1)) {
     c.p = 3;
     const rows: unknown[][] = [];
