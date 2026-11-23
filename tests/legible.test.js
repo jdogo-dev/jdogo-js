@@ -36,7 +36,7 @@ assert.ok(exact >= 150, "exact vectors: " + exact);
 const rows = Array.from({ length: 29 }, (_, i) => ({ tx_id: "TX_" + (i + 1), amount: i + 1.5 }));
 const p = formatPrompt(rows, "Total?");
 assert.ok(p.startsWith("Data is a CSV table of 29 rows"));
-assert.ok(p.includes("\n\nData:\n@tx_id,amount\nTX_1,1.5\n"));
+assert.ok(p.includes("\n\nData (29 rows):\n@tx_id,amount\nTX_1,1.5\n"));
 assert.ok(p.endsWith("\n\nQuestion: Total?"));
 
 console.log(`legible.test.js: ${exact} vectors byte-identical to Java, ${byValue} checked by value`);
