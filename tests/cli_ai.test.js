@@ -32,9 +32,18 @@ const largeData = Array.from({ length: 100 }, (_, i) => ({ id: i, text: `Item lo
 const truncated = wrapToolOutput(largeData, 20);
 assert(truncated.includes("TRUNCATED"), "Should be truncated when exceeding token limit");
 
+const truncatedAuto = wrapToolOutput(largeData, 20, "auto");
+assert(truncatedAuto.includes("TRUNCATED"), "Auto should be truncated when exceeding token limit");
+assert(truncatedAuto.includes("@id,text"), "Auto truncated must include header");
+
 const ctx = compressContext([{ pageContent: "Sample doc snippet", metadata: { source: "web" } }]);
 assert(ctx.includes("[CONTEXT DATA]:"), "Context block header must be present");
 assert(ctx.includes("Sample doc snippet"), "Doc snippet must be encoded");
+
+const ctxAuto = compressContext([{ pageContent: "Sample doc snippet", metadata: { source: "web" } }], "auto");
+assert(ctxAuto.includes("[CONTEXT DATA]:"), "Context block header must be present");
+assert(ctxAuto.includes("@content,source"), "Auto context must include header");
+assert(ctxAuto.includes("Sample doc snippet,web"), "Auto context must include row");
 
 // 2. Middleware tests
 assert(isJDogoMediaType("application/jdogo"));

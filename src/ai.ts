@@ -65,7 +65,7 @@ export function wrapToolOutput(
 
 export function compressContext(
   contextItems: unknown[],
-  mode: "compact" | "typed" = "compact"
+  mode: "compact" | "auto" | "legible" | "doc" | "typed" = "compact"
 ): string {
   if (!contextItems || contextItems.length === 0) {
     return "";
@@ -87,6 +87,15 @@ export function compressContext(
     return { text: String(item) };
   });
 
-  const body = mode === "typed" ? typedEncode(extracted) : compactEncode(extracted);
+  let body: string;
+  if (mode === "auto" || mode === "legible") {
+    body = encodeLegibleKeys(extracted);
+  } else if (mode === "doc") {
+    body = docEncode(extracted);
+  } else if (mode === "typed") {
+    body = typedEncode(extracted);
+  } else {
+    body = compactEncode(extracted);
+  }
   return `${getSystemPromptHeader()}\n\n[CONTEXT DATA]:\n${body}`;
 }
