@@ -54,3 +54,5 @@ export const JDogo = {
 
 
 
+export * as legible from "./legible";
+export { encodeLegibleKeys, encodeLegibleKeysDense, instructionFor, formatPrompt } from "./legible";

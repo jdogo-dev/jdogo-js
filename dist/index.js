@@ -40,7 +40,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.JDogo = exports.docDecode = exports.docEncode = exports.doc = void 0;
+exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.docDecode = exports.docEncode = exports.doc = void 0;
 exports.stringify = stringify;
 exports.parse = parse;
 exports.toColumnar = toColumnar;
@@ -90,3 +90,9 @@ exports.JDogo = {
     stringify,
     parse
 };
+exports.legible = __importStar(require("./legible"));
+var legible_1 = require("./legible");
+Object.defineProperty(exports, "encodeLegibleKeys", { enumerable: true, get: function () { return legible_1.encodeLegibleKeys; } });
+Object.defineProperty(exports, "encodeLegibleKeysDense", { enumerable: true, get: function () { return legible_1.encodeLegibleKeysDense; } });
+Object.defineProperty(exports, "instructionFor", { enumerable: true, get: function () { return legible_1.instructionFor; } });
+Object.defineProperty(exports, "formatPrompt", { enumerable: true, get: function () { return legible_1.formatPrompt; } });

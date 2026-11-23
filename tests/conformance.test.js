@@ -18,4 +18,13 @@ for (const vec of vectors) {
   assert.deepStrictEqual(decoded, data, `Vector ${vec.id} failed roundtrip match`);
 }
 
+const wirePath = path.join(__dirname, "..", "..", "..", "conformance_wire_vectors.json");
+const wireVectors = JSON.parse(fs.readFileSync(wirePath, "utf-8"));
+assert(wireVectors.length >= 5, "Expected at least 5 wire vectors");
+assert(wireVectors.some((v) => v.wire.startsWith("@:")), "Expected a hybrid (@:) wire vector");
+for (const vec of wireVectors) {
+  console.log(`Decoding Java wire vector: ${vec.id}`);
+  assert.deepStrictEqual(jdogo.docDecode(vec.wire), vec.data, `Wire vector ${vec.id} decoded differently`);
+}
+
 console.log("✓ ALL CONFORMANCE VECTORS PASSED IN TYPESCRIPT / JS!");
