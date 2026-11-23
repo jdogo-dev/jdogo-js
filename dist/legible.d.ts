@@ -22,6 +22,13 @@ export declare function encodeLegibleKeysDense(v: unknown, question?: string | n
 export declare function instructionFor(payload: string): string;
 /** Canonical prompt layout: [instruction\n\n]Data:\n<payload>\n\nQuestion: <question>. */
 export declare function layout(instruction: string, data: string, question: string): string;
-/** Full prompt for one question over data, in the layout the benchmarks measured. */
+/** Data rows of a JDogo table payload (lines after the '@' header), or -1 when it is not a row table. */
+export declare function tableRows(data: string): number;
+/**
+ * Layout AUTO uses for JDogo tables: the data label carries the row count ("Data (60 rows):").
+ * On Gemini 2.5 Flash this raised exact counting answers from 20/66 to 29/66 (p = 0.004).
+ */
+export declare function layoutCounted(instruction: string, data: string, question: string): string;
+/** Full prompt for one question over data, in the layout JDogo AUTO sends. */
 export declare function formatPrompt(data: unknown, question: string): string;
 export {};
