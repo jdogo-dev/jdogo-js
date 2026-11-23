@@ -41,7 +41,7 @@ assert(ctx.includes("[CONTEXT DATA]:"), "Context block header must be present");
 assert(ctx.includes("Sample doc snippet"), "Doc snippet must be encoded");
 
 const ctxAuto = compressContext([{ pageContent: "Sample doc snippet", metadata: { source: "web" } }], "auto");
-assert(ctxAuto.includes("[CONTEXT DATA]:"), "Context block header must be present");
+assert(ctxAuto.includes("Data (1 row):"), "Context block counted header must be present");
 assert(ctxAuto.includes("@content,source"), "Auto context must include header");
 assert(ctxAuto.includes("Sample doc snippet,web"), "Auto context must include row");
 

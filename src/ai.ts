@@ -6,7 +6,7 @@
 import { compactEncode } from "./compact";
 import { typedEncode } from "./typed";
 import { encode as docEncode } from "./doc";
-import { encodeLegibleKeys } from "./legible";
+import { encodeLegibleKeys, instructionFor, tableRows } from "./legible";
 import { estimateTokens } from "./optimizer";
 
 export const STANDARD_JDOGO_SYSTEM_PROMPT = `# FORMAT SPECIFICATION: JDOGO 2.1
@@ -26,7 +26,8 @@ export function getSystemPromptHeader(): string {
 export function wrapToolOutput(
   data: unknown,
   maxTokens?: number,
-  mode: "compact" | "auto" | "legible" | "doc" | "typed" = "compact"
+  mode: "compact" | "auto" | "legible" | "doc" | "typed" = "compact",
+  includeInstruction: boolean = true
 ): string {
   if (data === null || data === undefined) {
     return "~";
@@ -35,6 +36,13 @@ export function wrapToolOutput(
   let encoded: string;
   if (mode === "auto" || mode === "legible") {
     encoded = encodeLegibleKeys(data);
+    if (includeInstruction && typeof data === "object") {
+      const instr = instructionFor(encoded);
+      const rows = tableRows(encoded);
+      const label = rows > 0 ? `Data (${rows} ${rows === 1 ? "row" : "rows"}):\n` : "Data:\n";
+      const head = instr ? `${instr}\n\n` : "";
+      encoded = `${head}${label}${encoded}`;
+    }
   } else if (mode === "doc") {
     encoded = docEncode(data);
   } else if (mode === "typed") {
@@ -49,9 +57,23 @@ export function wrapToolOutput(
       if (Array.isArray(data) && data.length > 1) {
         const ratio = Math.max(1, Math.floor(data.length * (maxTokens / est)));
         const truncated = data.slice(0, ratio);
-        const subEnc = (mode === "auto" || mode === "legible") ? encodeLegibleKeys(truncated) :
-                       mode === "doc" ? docEncode(truncated) :
-                       mode === "typed" ? typedEncode(truncated) : compactEncode(truncated);
+        let subEnc: string;
+        if (mode === "auto" || mode === "legible") {
+          subEnc = encodeLegibleKeys(truncated);
+          if (includeInstruction) {
+            const instr = instructionFor(subEnc);
+            const rows = tableRows(subEnc);
+            const label = rows > 0 ? `Data (${rows} ${rows === 1 ? "row" : "rows"}):\n` : "Data:\n";
+            const head = instr ? `${instr}\n\n` : "";
+            subEnc = `${head}${label}${subEnc}`;
+          }
+        } else if (mode === "doc") {
+          subEnc = docEncode(truncated);
+        } else if (mode === "typed") {
+          subEnc = typedEncode(truncated);
+        } else {
+          subEnc = compactEncode(truncated);
+        }
         return `${subEnc}\n# [TRUNCATED: Showing ${ratio} of ${data.length} records due to token limit]`;
       } else {
         const charLimit = Math.floor(maxTokens * 3.8);
@@ -87,10 +109,17 @@ export function compressContext(
     return { text: String(item) };
   });
 
-  let body: string;
   if (mode === "auto" || mode === "legible") {
-    body = encodeLegibleKeys(extracted);
-  } else if (mode === "doc") {
+    const body = encodeLegibleKeys(extracted);
+    const instr = instructionFor(body);
+    const rows = tableRows(body);
+    const label = rows > 0 ? `Data (${rows} ${rows === 1 ? "row" : "rows"}):\n` : "Data:\n";
+    const head = instr ? `${instr}\n\n` : "";
+    return `${head}${label}${body}`;
+  }
+
+  let body: string;
+  if (mode === "doc") {
     body = docEncode(extracted);
   } else if (mode === "typed") {
     body = typedEncode(extracted);
