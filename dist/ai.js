@@ -4,7 +4,7 @@
  * Provides zero-shot system prompts, tool call wrappers, and LLM context utilities.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.STANDARD_JDOGO_SYSTEM_PROMPT = void 0;
+exports.generateSchemaCard = exports.runCompute = exports.parseComputeAnswer = exports.formatComputePrompt = exports.STANDARD_JDOGO_SYSTEM_PROMPT = void 0;
 exports.getSystemPromptHeader = getSystemPromptHeader;
 exports.wrapToolOutput = wrapToolOutput;
 exports.compressContext = compressContext;
@@ -261,3 +261,8 @@ function formatQueryPrompt(question, data, optionsOrMode = "auto", legacyGrounde
     }
     return `Data:\n${body}\n\nQuestion: ${qToUse || question}`;
 }
+var compute_1 = require("./compute");
+Object.defineProperty(exports, "formatComputePrompt", { enumerable: true, get: function () { return compute_1.formatComputePrompt; } });
+Object.defineProperty(exports, "parseComputeAnswer", { enumerable: true, get: function () { return compute_1.parseComputeAnswer; } });
+Object.defineProperty(exports, "runCompute", { enumerable: true, get: function () { return compute_1.runCompute; } });
+Object.defineProperty(exports, "generateSchemaCard", { enumerable: true, get: function () { return compute_1.generateSchemaCard; } });

@@ -1,0 +1,990 @@
+"use strict";
+/**
+ * JDogo Compute Mode Module (TypeScript).
+ * Implements safe recursive descent parsing and deterministic evaluation
+ * of filter and aggregation expressions over structured tabular data.
+ * Zero execution of model text (no eval/Function).
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Parser = exports.Query = exports.IsNotNull = exports.IsNull = exports.In = exports.Compare = exports.Not = exports.And = exports.Or = exports.Agg = exports.EvalError = exports.ParseError = exports.COMPUTE_INSTRUCTION = void 0;
+exports.tokenize = tokenize;
+exports.parseExpression = parseExpression;
+exports.runCompute = runCompute;
+exports.generateSchemaCard = generateSchemaCard;
+exports.formatComputePrompt = formatComputePrompt;
+exports.parseComputeAnswer = parseComputeAnswer;
+const ai_1 = require("./ai");
+exports.COMPUTE_INSTRUCTION = "Write a query expression to answer the question: count | sum(col) | avg(col) | min(col) | max(col).\n" +
+    "Operators: = != < <= > >= in [..] is null / is not null and or not\n" +
+    "For lists items[], write items.sku or items.length. Use double quotes for strings.\n" +
+    "Examples:\n" +
+    '  count where status = "SHIPPED"\n' +
+    '  sum(amount) where customer.city = "Berlin"\n' +
+    "  count where items.length >= 3\n" +
+    "Answer with one line: the expression only.";
+class ParseError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "ParseError";
+    }
+}
+exports.ParseError = ParseError;
+class EvalError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "EvalError";
+    }
+}
+exports.EvalError = EvalError;
+class Agg {
+    constructor(name, path) {
+        this.name = name;
+        this.path = path;
+    }
+}
+exports.Agg = Agg;
+class Or {
+    constructor(left, right) {
+        this.left = left;
+        this.right = right;
+    }
+}
+exports.Or = Or;
+class And {
+    constructor(left, right) {
+        this.left = left;
+        this.right = right;
+    }
+}
+exports.And = And;
+class Not {
+    constructor(inner) {
+        this.inner = inner;
+    }
+}
+exports.Not = Not;
+class Compare {
+    constructor(path, op, value) {
+        this.path = path;
+        this.op = op;
+        this.value = value;
+    }
+}
+exports.Compare = Compare;
+class In {
+    constructor(path, values) {
+        this.path = path;
+        this.values = values;
+    }
+}
+exports.In = In;
+class IsNull {
+    constructor(path) {
+        this.path = path;
+    }
+}
+exports.IsNull = IsNull;
+class IsNotNull {
+    constructor(path) {
+        this.path = path;
+    }
+}
+exports.IsNotNull = IsNotNull;
+class Query {
+    constructor(agg, cond) {
+        this.agg = agg;
+        this.cond = cond;
+    }
+}
+exports.Query = Query;
+const KEYWORDS = new Set([
+    "count", "sum", "avg", "min", "max",
+    "where", "or", "and", "not", "in", "is",
+    "null", "true", "false"
+]);
+function tokenize(s) {
+    const tokens = [];
+    let i = 0;
+    const n = s.length;
+    while (i < n) {
+        const c = s[i];
+        if (/\s/.test(c)) {
+            i++;
+            continue;
+        }
+        if (c === "(") {
+            tokens.push({ type: "LPAREN", value: "(", pos: i });
+            i++;
+        }
+        else if (c === ")") {
+            tokens.push({ type: "RPAREN", value: ")", pos: i });
+            i++;
+        }
+        else if (c === "[") {
+            tokens.push({ type: "LBRACKET", value: "[", pos: i });
+            i++;
+        }
+        else if (c === "]") {
+            tokens.push({ type: "RBRACKET", value: "]", pos: i });
+            i++;
+        }
+        else if (c === ",") {
+            tokens.push({ type: "COMMA", value: ",", pos: i });
+            i++;
+        }
+        else if (c === ".") {
+            tokens.push({ type: "DOT", value: ".", pos: i });
+            i++;
+        }
+        else if (c === "=") {
+            tokens.push({ type: "OP", value: "=", pos: i });
+            i++;
+        }
+        else if (c === "!") {
+            if (i + 1 < n && s[i + 1] === "=") {
+                tokens.push({ type: "OP", value: "!=", pos: i });
+                i += 2;
+            }
+            else {
+                raiseParse(`Unexpected character '!' at pos ${i}`);
+            }
+        }
+        else if (c === "<") {
+            if (i + 1 < n && s[i + 1] === "=") {
+                tokens.push({ type: "OP", value: "<=", pos: i });
+                i += 2;
+            }
+            else {
+                tokens.push({ type: "OP", value: "<", pos: i });
+                i++;
+            }
+        }
+        else if (c === ">") {
+            if (i + 1 < n && s[i + 1] === "=") {
+                tokens.push({ type: "OP", value: ">=", pos: i });
+                i += 2;
+            }
+            else {
+                tokens.push({ type: "OP", value: ">", pos: i });
+                i++;
+            }
+        }
+        else if (c === '"' || c === "'") {
+            const quoteChar = c;
+            const start = i;
+            i++;
+            const chars = [];
+            while (i < n && s[i] !== quoteChar) {
+                if (s[i] === "\\" && i + 1 < n) {
+                    i++;
+                    chars.push(s[i]);
+                }
+                else {
+                    chars.push(s[i]);
+                }
+                i++;
+            }
+            if (i >= n) {
+                raiseParse(`Unterminated string literal at pos ${start}`);
+            }
+            i++;
+            tokens.push({ type: "STRING", value: chars.join(""), pos: start });
+        }
+        else if (/\d/.test(c) || (c === "-" && i + 1 < n && /\d/.test(s[i + 1]))) {
+            const start = i;
+            i++;
+            while (i < n && (/[\d.]/.test(s[i]))) {
+                i++;
+            }
+            const numStr = s.slice(start, i);
+            const num = Number(numStr);
+            if (isNaN(num)) {
+                raiseParse(`Invalid number literal '${numStr}' at pos ${start}`);
+            }
+            tokens.push({ type: "NUMBER", value: num, pos: start });
+        }
+        else if (/[a-zA-Z_]/.test(c)) {
+            const start = i;
+            while (i < n && /[a-zA-Z0-9_]/.test(s[i])) {
+                i++;
+            }
+            const word = s.slice(start, i);
+            const lower = word.toLowerCase();
+            if (KEYWORDS.has(lower)) {
+                tokens.push({ type: lower.toUpperCase(), value: lower, pos: start });
+            }
+            else {
+                tokens.push({ type: "IDENT", value: word, pos: start });
+            }
+        }
+        else {
+            raiseParse(`Unexpected character '${c}' at pos ${i}`);
+        }
+    }
+    tokens.push({ type: "EOF", value: "", pos: n });
+    return tokens;
+}
+function raiseParse(msg) {
+    throw new ParseError(msg);
+}
+// ---------------------------------------------------------------------------
+// Parser
+// ---------------------------------------------------------------------------
+class Parser {
+    constructor(tokens) {
+        this.tokens = tokens;
+        this.pos = 0;
+        this.depth = 0;
+    }
+    current() {
+        return this.tokens[this.pos];
+    }
+    peekType() {
+        return this.tokens[this.pos].type;
+    }
+    consume(expected) {
+        const tok = this.current();
+        if (expected && tok.type !== expected) {
+            raiseParse(`Expected ${expected} but got ${tok.type} at pos ${tok.pos}`);
+        }
+        this.pos++;
+        return tok;
+    }
+    parsePath() {
+        const tok = this.consume("IDENT");
+        if (this.peekType() === "LBRACKET") {
+            this.consume("LBRACKET");
+            this.consume("RBRACKET");
+        }
+        const parts = [tok.value];
+        while (this.peekType() === "DOT") {
+            this.consume("DOT");
+            const sub = this.consume("IDENT");
+            if (this.peekType() === "LBRACKET") {
+                this.consume("LBRACKET");
+                this.consume("RBRACKET");
+            }
+            parts.push(sub.value);
+        }
+        return parts;
+    }
+    parseValue() {
+        const tok = this.current();
+        if (tok.type === "STRING") {
+            this.consume("STRING");
+            return tok.value;
+        }
+        if (tok.type === "NUMBER") {
+            this.consume("NUMBER");
+            return tok.value;
+        }
+        if (tok.type === "TRUE") {
+            this.consume("TRUE");
+            return true;
+        }
+        if (tok.type === "FALSE") {
+            this.consume("FALSE");
+            return false;
+        }
+        raiseParse(`Expected value literal but got ${tok.type} at pos ${tok.pos}`);
+    }
+    parseQuery() {
+        const agg = this.parseAgg();
+        let cond;
+        if (this.peekType() === "WHERE") {
+            this.consume("WHERE");
+            cond = this.parseCond();
+        }
+        if (this.peekType() !== "EOF") {
+            const tok = this.current();
+            raiseParse(`Unexpected token ${tok.type} after query at pos ${tok.pos}`);
+        }
+        return new Query(agg, cond);
+    }
+    parseAgg() {
+        const tok = this.current();
+        if (tok.type === "COUNT") {
+            this.consume("COUNT");
+            return new Agg("count");
+        }
+        if (["SUM", "AVG", "MIN", "MAX"].includes(tok.type)) {
+            const name = this.consume().value;
+            this.consume("LPAREN");
+            const path = this.parsePath();
+            this.consume("RPAREN");
+            return new Agg(name, path);
+        }
+        raiseParse(`Expected aggregate function at pos ${tok.pos}`);
+    }
+    parseCond() {
+        let left = this.parseTerm();
+        while (this.peekType() === "OR") {
+            this.consume("OR");
+            const right = this.parseTerm();
+            left = new Or(left, right);
+        }
+        return left;
+    }
+    parseTerm() {
+        let left = this.parseFactor();
+        while (this.peekType() === "AND") {
+            this.consume("AND");
+            const right = this.parseFactor();
+            left = new And(left, right);
+        }
+        return left;
+    }
+    parseFactor() {
+        if (this.peekType() === "NOT") {
+            this.consume("NOT");
+            this.depth++;
+            if (this.depth > 32)
+                raiseParse("Expression nested too deeply");
+            const inner = this.parseFactor();
+            this.depth--;
+            return new Not(inner);
+        }
+        if (this.peekType() === "LPAREN") {
+            this.consume("LPAREN");
+            this.depth++;
+            if (this.depth > 32)
+                raiseParse("Expression nested too deeply");
+            const inner = this.parseCond();
+            this.consume("RPAREN");
+            this.depth--;
+            return inner;
+        }
+        return this.parseCompare();
+    }
+    parseCompare() {
+        const path = this.parsePath();
+        const tok = this.current();
+        if (tok.type === "IS") {
+            this.consume("IS");
+            if (this.peekType() === "NOT") {
+                this.consume("NOT");
+                this.consume("NULL");
+                return new IsNotNull(path);
+            }
+            this.consume("NULL");
+            return new IsNull(path);
+        }
+        if (tok.type === "IN") {
+            this.consume("IN");
+            this.consume("LBRACKET");
+            const values = [this.parseValue()];
+            while (this.peekType() === "COMMA") {
+                this.consume("COMMA");
+                values.push(this.parseValue());
+            }
+            this.consume("RBRACKET");
+            return new In(path, values);
+        }
+        if (tok.type === "OP") {
+            const op = this.consume("OP").value;
+            const val = this.parseValue();
+            return new Compare(path, op, val);
+        }
+        raiseParse(`Expected comparison operator at pos ${tok.pos}`);
+    }
+}
+exports.Parser = Parser;
+function parseExpression(expr) {
+    if (expr.length > 2000) {
+        raiseParse("Expression too long");
+    }
+    const tokens = tokenize(expr);
+    const parser = new Parser(tokens);
+    return parser.parseQuery();
+}
+// ---------------------------------------------------------------------------
+// Evaluator
+// ---------------------------------------------------------------------------
+function validatePath(path, rows) {
+    if (path.length === 0 || rows.length === 0)
+        return;
+    let currentLevel = [...rows];
+    for (const curr of path) {
+        const nextLevel = [];
+        let found = false;
+        for (const obj of currentLevel) {
+            if (obj === null || obj === undefined)
+                continue;
+            if (typeof obj === "object" && !Array.isArray(obj)) {
+                if (curr in obj) {
+                    found = true;
+                    nextLevel.push(obj[curr]);
+                }
+            }
+            else if (Array.isArray(obj)) {
+                if (curr.toLowerCase() === "length" || curr.toLowerCase() === "size") {
+                    found = true;
+                }
+                for (const item of obj) {
+                    if (typeof item === "object" && item !== null && !Array.isArray(item) && curr in item) {
+                        found = true;
+                        nextLevel.push(item[curr]);
+                    }
+                }
+            }
+        }
+        if (!found) {
+            throw new EvalError(`Unknown column '${curr}'`);
+        }
+        currentLevel = nextLevel;
+    }
+}
+function getPathValues(obj, path) {
+    if (obj === null || obj === undefined) {
+        return [null];
+    }
+    if (path.length === 0) {
+        return [obj];
+    }
+    const curr = path[0];
+    const rest = path.slice(1);
+    if (typeof obj === "object" && !Array.isArray(obj)) {
+        if (!(curr in obj)) {
+            return [null];
+        }
+        const val = obj[curr];
+        if (rest.length === 0) {
+            return [val === undefined ? null : val];
+        }
+        return getPathValues(val, rest);
+    }
+    else if (Array.isArray(obj)) {
+        if (path.length === 1 && (curr.toLowerCase() === "length" || curr.toLowerCase() === "size")) {
+            if (obj.length === 0 || typeof obj[0] !== "object" || !(curr in obj[0])) {
+                return [obj.length];
+            }
+        }
+        const res = [];
+        for (const item of obj) {
+            res.push(...getPathValues(item, path));
+        }
+        return res;
+    }
+    throw new EvalError(`Cannot traverse path '${curr}' on non-object ${typeof obj}`);
+}
+function compareValues(a, op, b) {
+    if (a === null || a === undefined || b === null || b === undefined) {
+        if (op === "=")
+            return a === b;
+        if (op === "!=")
+            return a !== b;
+        return false;
+    }
+    const aIsNum = typeof a === "number";
+    const bIsNum = typeof b === "number";
+    if (aIsNum !== bIsNum) {
+        throw new EvalError(`Type mismatch: cannot compare ${typeof a} with ${typeof b}`);
+    }
+    if (typeof a === "boolean" || typeof b === "boolean") {
+        if (typeof a !== "boolean" || typeof b !== "boolean") {
+            throw new EvalError(`Type mismatch: cannot compare boolean with ${typeof b}`);
+        }
+        if (op === "=")
+            return a === b;
+        if (op === "!=")
+            return a !== b;
+        throw new EvalError(`Unsupported operator '${op}' for booleans`);
+    }
+    if (typeof a === "string" && typeof b === "string") {
+        if (op === "=")
+            return a === b;
+        if (op === "!=")
+            return a !== b;
+        if (op === "<")
+            return a < b;
+        if (op === "<=")
+            return a <= b;
+        if (op === ">")
+            return a > b;
+        if (op === ">=")
+            return a >= b;
+    }
+    if (aIsNum && bIsNum) {
+        if (op === "=")
+            return a === b;
+        if (op === "!=")
+            return a !== b;
+        if (op === "<")
+            return a < b;
+        if (op === "<=")
+            return a <= b;
+        if (op === ">")
+            return a > b;
+        if (op === ">=")
+            return a >= b;
+    }
+    throw new EvalError(`Unsupported comparison between ${typeof a} and ${typeof b}`);
+}
+function getCondPaths(c) {
+    if (c instanceof Compare || c instanceof In || c instanceof IsNull || c instanceof IsNotNull) {
+        return [c.path];
+    }
+    if (c instanceof And || c instanceof Or) {
+        return [...getCondPaths(c.left), ...getCondPaths(c.right)];
+    }
+    if (c instanceof Not) {
+        return getCondPaths(c.inner);
+    }
+    return [];
+}
+function flattenAnd(c) {
+    if (c instanceof And) {
+        return [...flattenAnd(c.left), ...flattenAnd(c.right)];
+    }
+    return [c];
+}
+function isItemCond(c, listName) {
+    const paths = getCondPaths(c);
+    if (paths.length === 0)
+        return false;
+    for (const p of paths) {
+        if (p[0] !== listName)
+            return false;
+        if (p.length < 2)
+            return false;
+        if (p.length === 2 && (p[1].toLowerCase() === "length" || p[1].toLowerCase() === "size")) {
+            return false;
+        }
+    }
+    return true;
+}
+function evalCond(cond, row) {
+    if (cond instanceof Or) {
+        return evalCond(cond.left, row) || evalCond(cond.right, row);
+    }
+    if (cond instanceof And) {
+        const conjuncts = flattenAnd(cond);
+        const handled = new Set();
+        if (typeof row === "object" && row !== null && !Array.isArray(row)) {
+            for (const [key, val] of Object.entries(row)) {
+                if (Array.isArray(val) && val.length > 0) {
+                    const itemConds = conjuncts.filter((c) => isItemCond(c, key));
+                    if (itemConds.length > 1) {
+                        let matchedAny = false;
+                        for (const item of val) {
+                            const subEnv = { [key]: [item] };
+                            if (itemConds.every((ic) => evalCond(ic, subEnv))) {
+                                matchedAny = true;
+                                break;
+                            }
+                        }
+                        if (!matchedAny)
+                            return false;
+                        itemConds.forEach((ic) => handled.add(ic));
+                    }
+                }
+            }
+        }
+        for (const c of conjuncts) {
+            if (!handled.has(c)) {
+                if (!evalCond(c, row))
+                    return false;
+            }
+        }
+        return true;
+    }
+    if (cond instanceof Not) {
+        return !evalCond(cond.inner, row);
+    }
+    if (cond instanceof Compare) {
+        const vals = getPathValues(row, cond.path);
+        return vals.some((v) => compareValues(v, cond.op, cond.value));
+    }
+    if (cond instanceof In) {
+        const vals = getPathValues(row, cond.path);
+        for (const v of vals) {
+            if (v !== null && v !== undefined) {
+                for (const target of cond.values) {
+                    if (compareValues(v, "=", target))
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+    if (cond instanceof IsNull) {
+        const vals = getPathValues(row, cond.path);
+        return vals.some((v) => v === null || v === undefined);
+    }
+    if (cond instanceof IsNotNull) {
+        const vals = getPathValues(row, cond.path);
+        return vals.some((v) => v !== null && v !== undefined);
+    }
+    throw new EvalError("Unknown condition node");
+}
+function collectAggregateValues(row, aggPath, cond) {
+    const topKey = aggPath[0];
+    if (typeof row === "object" && row !== null && Array.isArray(row[topKey])) {
+        const items = row[topKey];
+        const subPath = aggPath.slice(1);
+        const res = [];
+        for (const item of items) {
+            let itemMatches = true;
+            if (cond) {
+                try {
+                    itemMatches = evalCond(cond, { [topKey]: [item] });
+                }
+                catch {
+                    itemMatches = true;
+                }
+            }
+            if (itemMatches) {
+                res.push(...getPathValues(item, subPath));
+            }
+        }
+        return res;
+    }
+    return getPathValues(row, aggPath);
+}
+function runCompute(expr, data) {
+    if (!Array.isArray(data)) {
+        if (typeof data === "object" && data !== null) {
+            data = [data];
+        }
+        else {
+            return { ok: false, value: null, error: "Data must be an array of records" };
+        }
+    }
+    if (typeof expr !== "string" || expr.length > 2000) {
+        return { ok: false, value: null, error: "Expression too long" };
+    }
+    let query;
+    try {
+        query = parseExpression(expr);
+    }
+    catch (e) {
+        const msg = e.message || String(e);
+        if (msg === "Expression too long" || msg === "Expression nested too deeply") {
+            return { ok: false, value: null, error: msg };
+        }
+        return { ok: false, value: null, error: `Parse error: ${msg}` };
+    }
+    try {
+        const aggName = query.agg.name;
+        if (data.length === 0) {
+            if (aggName === "count")
+                return { ok: true, value: 0, error: null };
+            if (aggName === "sum")
+                return { ok: true, value: 0, error: null };
+            if (["avg", "min", "max"].includes(aggName))
+                return { ok: true, value: null, error: null };
+        }
+        const pathsToValidate = [];
+        if (query.agg.path)
+            pathsToValidate.push(query.agg.path);
+        if (query.cond)
+            pathsToValidate.push(...getCondPaths(query.cond));
+        for (const p of pathsToValidate) {
+            validatePath(p, data);
+        }
+        const matchingRows = [];
+        for (const row of data) {
+            if (!query.cond || evalCond(query.cond, row)) {
+                matchingRows.push(row);
+            }
+        }
+        if (aggName === "count") {
+            return { ok: true, value: matchingRows.length, error: null };
+        }
+        const aggPath = query.agg.path;
+        if (!aggPath) {
+            return { ok: false, value: null, error: `Aggregate '${aggName}' requires path` };
+        }
+        const values = [];
+        for (const r of matchingRows) {
+            const vals = collectAggregateValues(r, aggPath, query.cond);
+            for (const v of vals) {
+                if (v !== null && v !== undefined) {
+                    if (typeof v !== "number") {
+                        return { ok: false, value: null, error: `Non-numeric value in ${aggName}: ${v}` };
+                    }
+                    values.push(v);
+                }
+            }
+        }
+        if (aggName === "sum") {
+            const sumVal = values.length > 0 ? values.reduce((acc, x) => acc + x, 0) : 0;
+            return { ok: true, value: sumVal, error: null };
+        }
+        if (aggName === "avg") {
+            if (values.length === 0)
+                return { ok: true, value: null, error: null };
+            const avgVal = values.reduce((acc, x) => acc + x, 0) / values.length;
+            return { ok: true, value: avgVal, error: null };
+        }
+        if (aggName === "min") {
+            if (values.length === 0)
+                return { ok: true, value: null, error: null };
+            return { ok: true, value: Math.min(...values), error: null };
+        }
+        if (aggName === "max") {
+            if (values.length === 0)
+                return { ok: true, value: null, error: null };
+            return { ok: true, value: Math.max(...values), error: null };
+        }
+        return { ok: false, value: null, error: `Unknown aggregate ${aggName}` };
+    }
+    catch (e) {
+        return { ok: false, value: null, error: e.message || String(e) };
+    }
+}
+// ---------------------------------------------------------------------------
+// Schema Card
+// ---------------------------------------------------------------------------
+function generateSchemaCard(data) {
+    if (!Array.isArray(data) || data.length === 0) {
+        return "Table: 0 rows\nColumns:";
+    }
+    const nRows = data.length;
+    const lines = [`Table: ${nRows} rows`, "Columns:"];
+    function explore(obj, prefix = "") {
+        const paths = [];
+        if (typeof obj === "object" && obj !== null && !Array.isArray(obj)) {
+            for (const [k, v] of Object.entries(obj)) {
+                const p = prefix ? `${prefix}.${k}` : k;
+                if (typeof v === "object" && v !== null && !Array.isArray(v)) {
+                    paths.push(...explore(v, p));
+                }
+                else if (Array.isArray(v)) {
+                    const listCol = `${p}[]`;
+                    paths.push(listCol);
+                    if (v.length > 0 && typeof v[0] === "object" && v[0] !== null) {
+                        paths.push(...explore(v[0], listCol));
+                    }
+                }
+                else {
+                    paths.push(p);
+                }
+            }
+        }
+        return paths;
+    }
+    const cols = [];
+    const seen = new Set();
+    for (const r of data.slice(0, 50)) {
+        for (const p of explore(r)) {
+            if (!seen.has(p)) {
+                seen.add(p);
+                cols.push(p);
+            }
+        }
+    }
+    function getSingle(r, parts) {
+        if (r === null || r === undefined || parts.length === 0)
+            return r;
+        let curr = parts[0];
+        if (curr.endsWith("[]"))
+            curr = curr.slice(0, -2);
+        if (typeof r === "object" && !Array.isArray(r)) {
+            return getSingle(r[curr], parts.slice(1));
+        }
+        return null;
+    }
+    function getVals(r, parts) {
+        if (r === null || r === undefined || parts.length === 0)
+            return [];
+        const curr = parts[0];
+        const rest = parts.slice(1);
+        if (curr.endsWith("[]")) {
+            const base = curr.slice(0, -2);
+            if (typeof r === "object" && !Array.isArray(r)) {
+                const v = r[base];
+                if (Array.isArray(v)) {
+                    const res = [];
+                    for (const item of v) {
+                        res.push(...(rest.length > 0 ? getVals(item, rest) : [item]));
+                    }
+                    return res;
+                }
+            }
+            return [];
+        }
+        else {
+            if (typeof r === "object" && !Array.isArray(r)) {
+                const val = r[curr];
+                if (rest.length === 0) {
+                    return val !== null && val !== undefined ? [val] : [];
+                }
+                return getVals(val, rest);
+            }
+            return [];
+        }
+    }
+    for (const col of cols) {
+        if (col.endsWith("[]")) {
+            const baseParts = col.slice(0, -2).split(".");
+            const lens = [];
+            let nullCount = 0;
+            for (const r of data) {
+                const v = getSingle(r, baseParts);
+                if (v === null || v === undefined) {
+                    nullCount++;
+                }
+                else if (Array.isArray(v)) {
+                    lens.push(v.length);
+                }
+                else {
+                    nullCount++;
+                }
+            }
+            const minL = lens.length > 0 ? Math.min(...lens) : 0;
+            const maxL = lens.length > 0 ? Math.max(...lens) : 0;
+            let typeStr = `list of ${minL}..${maxL}`;
+            if (nullCount > 0) {
+                typeStr += `, nulls: ${nullCount}`;
+            }
+            lines.push(`- ${col} (${typeStr})`);
+            continue;
+        }
+        const parts = col.split(".");
+        const vals = [];
+        for (const r of data) {
+            vals.push(...getVals(r, parts));
+        }
+        let nullCount = 0;
+        if (col.includes("[]")) {
+            const idx = col.indexOf("[]");
+            const listParts = col.slice(0, idx).split(".");
+            const subParts = idx + 3 < col.length ? col.slice(idx + 3).split(".") : [];
+            for (const r of data) {
+                let currObjs = [r];
+                for (const p of listParts) {
+                    const nextObjs = [];
+                    for (const obj of currObjs) {
+                        if (typeof obj === "object" && obj !== null && !Array.isArray(obj) && p in obj) {
+                            nextObjs.push(obj[p]);
+                        }
+                    }
+                    currObjs = nextObjs;
+                }
+                for (const obj of currObjs) {
+                    if (Array.isArray(obj)) {
+                        for (const item of obj) {
+                            const itemVals = getVals(item, subParts);
+                            if (itemVals.length === 0 || itemVals.some((v) => v === null || v === undefined)) {
+                                nullCount++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        else {
+            for (const r of data) {
+                const rowVals = getVals(r, parts);
+                if (rowVals.length === 0 || rowVals.some((v) => v === null || v === undefined)) {
+                    nullCount++;
+                }
+            }
+        }
+        const nonNullVals = vals.filter((v) => v !== null && v !== undefined);
+        let colType = "string";
+        let desc = "";
+        if (nonNullVals.length === 0) {
+            colType = "null";
+            desc = "null [all null]";
+        }
+        else if (nonNullVals.every((v) => typeof v === "boolean")) {
+            colType = "boolean";
+            const distinct = Array.from(new Set(nonNullVals)).sort();
+            desc = `[${distinct.map((v) => (v ? "true" : "false")).join(", ")}]`;
+        }
+        else if (nonNullVals.every((v) => typeof v === "number")) {
+            colType = "number";
+            const minV = Math.min(...nonNullVals);
+            const maxV = Math.max(...nonNullVals);
+            const seenEx = new Set();
+            const examples = [];
+            for (const v of nonNullVals) {
+                if (!seenEx.has(v)) {
+                    seenEx.add(v);
+                    examples.push(String(v));
+                    if (examples.length === 3)
+                        break;
+                }
+            }
+            desc = `${minV}..${maxV} [e.g. ${examples.join(", ")}]`;
+        }
+        else {
+            colType = "string";
+            const seenEx = new Set();
+            const distinct = [];
+            for (const v of nonNullVals) {
+                const s = String(v);
+                if (!seenEx.has(s)) {
+                    seenEx.add(s);
+                    distinct.push(s);
+                }
+            }
+            if (distinct.length <= 30) {
+                const sortedD = [...distinct].sort();
+                desc = `[${sortedD.map((s) => JSON.stringify(s)).join(", ")}]`;
+            }
+            else {
+                const examples = distinct.slice(0, 3).map((s) => JSON.stringify(s));
+                desc = `${distinct.length} values [e.g. ${examples.join(", ")}]`;
+            }
+        }
+        const typeDesc = nullCount > 0 ? `${colType}, nulls: ${nullCount}` : colType;
+        lines.push(`- ${col} (${typeDesc}): ${desc}`);
+    }
+    return lines.join("\n");
+}
+// ---------------------------------------------------------------------------
+// Prompt Formatter & Answer Parser
+// ---------------------------------------------------------------------------
+function formatComputePrompt(question, data, view = "schema") {
+    const qStr = question ? question.trim() : "";
+    if (view === "schema") {
+        const card = generateSchemaCard(data);
+        return `${exports.COMPUTE_INSTRUCTION}\n\nSchema:\n${card}\n\nQuestion: ${qStr}`;
+    }
+    else if (view === "full") {
+        const fullDataPrompt = (0, ai_1.formatQueryPrompt)("", data, "auto");
+        const dataBlock = fullDataPrompt.split("\n\nQuestion:")[0].trim();
+        return `${exports.COMPUTE_INSTRUCTION}\n\n${dataBlock}\n\nQuestion: ${qStr}`;
+    }
+    throw new Error(`Unknown view: ${view}. Expected 'schema' or 'full'.`);
+}
+function parseComputeAnswer(text) {
+    if (!text)
+        return null;
+    let cleaned = text.trim();
+    // 1. Strip markdown fences
+    const fenceM = /```(?:[a-zA-Z0-9_]*\n)?([\s\S]*?)```/.exec(cleaned);
+    if (fenceM) {
+        cleaned = fenceM[1].trim();
+    }
+    // 2. Line by line
+    for (let line of cleaned.split("\n")) {
+        line = line.trim();
+        if (!line)
+            continue;
+        // Strip leading labels
+        line = line.replace(/^(?:expression|query|answer)\s*:\s*/i, "").trim();
+        try {
+            parseExpression(line);
+            return line;
+        }
+        catch { }
+        const m = /\b(count(?:\s+where\s+.*)?|(?:sum|avg|min|max)\s*\(.*?\)(?:\s+where\s+.*)?)/i.exec(line);
+        if (m) {
+            const candidate = m[1].trim();
+            const tokensInLine = candidate.split(/\s+/);
+            for (let k = tokensInLine.length; k > 0; k--) {
+                const subCand = tokensInLine.slice(0, k).join(" ").replace(/[\s.;,-]+$/, "");
+                try {
+                    parseExpression(subCand);
+                    return subCand;
+                }
+                catch { }
+            }
+        }
+    }
+    return null;
+}

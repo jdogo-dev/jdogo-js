@@ -50,6 +50,7 @@ __exportStar(require("./optimizer"), exports);
 __exportStar(require("./streaming"), exports);
 __exportStar(require("./vercel"), exports);
 __exportStar(require("./ai"), exports);
+__exportStar(require("./compute"), exports);
 __exportStar(require("./middleware"), exports);
 __exportStar(require("./cli"), exports);
 exports.doc = __importStar(require("./doc"));
