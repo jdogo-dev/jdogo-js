@@ -6,3 +6,18 @@ export declare const STANDARD_JDOGO_SYSTEM_PROMPT = "# FORMAT SPECIFICATION: JDO
 export declare function getSystemPromptHeader(): string;
 export declare function wrapToolOutput(data: unknown, maxTokens?: number, mode?: "compact" | "auto" | "legible" | "doc" | "typed", includeInstruction?: boolean): string;
 export declare function compressContext(contextItems: unknown[], mode?: "compact" | "auto" | "legible" | "doc" | "typed"): string;
+export declare function isCountQuestion(q: string): boolean;
+export declare function ground(q: string, idCol: string): string;
+export declare function parseGroundedAnswer(text: string): {
+    count: number | null;
+    ids: string[];
+    consistent: boolean;
+};
+export interface QueryPromptOptions {
+    mode?: "compact" | "auto" | "legible" | "doc" | "typed";
+    grounded?: boolean;
+    idColumn?: string;
+    groundMaxRows?: number;
+    plainCsv?: boolean;
+}
+export declare function formatQueryPrompt(question: string, data: unknown, optionsOrMode?: QueryPromptOptions | "compact" | "auto" | "legible" | "doc" | "typed", legacyGrounded?: boolean): string;

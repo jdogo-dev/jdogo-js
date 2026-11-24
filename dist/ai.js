@@ -8,6 +8,10 @@ exports.STANDARD_JDOGO_SYSTEM_PROMPT = void 0;
 exports.getSystemPromptHeader = getSystemPromptHeader;
 exports.wrapToolOutput = wrapToolOutput;
 exports.compressContext = compressContext;
+exports.isCountQuestion = isCountQuestion;
+exports.ground = ground;
+exports.parseGroundedAnswer = parseGroundedAnswer;
+exports.formatQueryPrompt = formatQueryPrompt;
 const compact_1 = require("./compact");
 const typed_1 = require("./typed");
 const doc_1 = require("./doc");
@@ -123,4 +127,137 @@ function compressContext(contextItems, mode = "compact") {
         body = (0, compact_1.compactEncode)(extracted);
     }
     return `${getSystemPromptHeader()}\n\n[CONTEXT DATA]:\n${body}`;
+}
+const COUNT_Q = /\bhow\s+many\b|^\s*count\b|\b(?:total\s+)?number\s+of\s+\w+s\b/i;
+const NOT_COUNT = /\b(?:phone|account|order|serial|tracking|reference|invoice|version|street|house|room|seat|model|part|id)\s+number\b/i;
+const ALREADY_LISTS = /\b(?:list|enumerate|which|ids?)\b/i;
+const TRAILING = /\s*(?:respond|reply|answer)\s+with\s+only\b[^.?!]*[.?!]?\s*$/i;
+function isCountQuestion(q) {
+    return COUNT_Q.test(q) && !NOT_COUNT.test(q) && !ALREADY_LISTS.test(q);
+}
+function ground(q, idCol) {
+    let qClean = q.replace(TRAILING, "").trimEnd();
+    if (!qClean.endsWith("?") && !qClean.endsWith(".")) {
+        qClean += "?";
+    }
+    return `${qClean} First list the ${idCol} of every matching row, separated by commas. Then write a final line exactly: Count: <number>`;
+}
+function parseGroundedAnswer(text) {
+    const t = (text || "").replace(/[*`]/g, "");
+    const countRegex = /\bcount\s*[:=]\s*(-?\d+)\b/gi;
+    let m;
+    let lastMatch = null;
+    while ((m = countRegex.exec(t)) !== null) {
+        lastMatch = m;
+    }
+    const count = lastMatch ? parseInt(lastMatch[1], 10) : null;
+    const head = lastMatch ? t.slice(0, lastMatch.index) : t;
+    const cleanedHead = head.replace(/^[A-Za-z][\w ]{0,40}:\s*/gm, "");
+    const tokens = cleanedHead.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+    const ids = tokens.filter((s) => s.length <= 64 && !s.replace(/^[ .:]+|[ .:]+$/g, "").includes(" "));
+    return {
+        count,
+        ids,
+        consistent: count !== null && count === new Set(ids).size,
+    };
+}
+function findIdColumn(data, idColumn) {
+    if (!Array.isArray(data) || data.length === 0 || typeof data[0] !== "object" || data[0] === null) {
+        if (idColumn !== undefined && idColumn !== null) {
+            throw new Error(`id_column '${idColumn}' not found in data`);
+        }
+        return null;
+    }
+    const row0 = data[0];
+    const cols = Object.keys(row0);
+    if (idColumn !== undefined && idColumn !== null) {
+        if (!cols.includes(idColumn)) {
+            throw new Error(`id_column '${idColumn}' not found in data`);
+        }
+        return idColumn;
+    }
+    for (const c of cols) {
+        const cLower = c.toLowerCase();
+        if (cLower === "id" || cLower.endsWith("_id") || c.endsWith("Id")) {
+            let valid = true;
+            const seen = new Set();
+            for (const row of data) {
+                const v = row[c];
+                if (v === null || v === undefined || v === "" || (typeof v === "number" && isNaN(v))) {
+                    valid = false;
+                    break;
+                }
+                const s = String(v);
+                if (seen.has(s)) {
+                    valid = false;
+                    break;
+                }
+                seen.add(s);
+            }
+            if (valid && seen.size === data.length) {
+                return c;
+            }
+        }
+    }
+    return null;
+}
+function formatQueryPrompt(question, data, optionsOrMode = "auto", legacyGrounded) {
+    let mode = "auto";
+    let grounded = false;
+    let idColumn;
+    let groundMaxRows = 200;
+    let plainCsv = false;
+    if (typeof optionsOrMode === "string") {
+        mode = optionsOrMode;
+        if (legacyGrounded !== undefined)
+            grounded = legacyGrounded;
+    }
+    else if (typeof optionsOrMode === "object" && optionsOrMode !== null) {
+        if (optionsOrMode.mode)
+            mode = optionsOrMode.mode;
+        if (optionsOrMode.grounded !== undefined)
+            grounded = optionsOrMode.grounded;
+        if (optionsOrMode.idColumn)
+            idColumn = optionsOrMode.idColumn;
+        if (optionsOrMode.groundMaxRows !== undefined)
+            groundMaxRows = optionsOrMode.groundMaxRows;
+        if (optionsOrMode.plainCsv !== undefined)
+            plainCsv = optionsOrMode.plainCsv;
+    }
+    // 1. Encode body (uses original question for legible key optimizations)
+    let body;
+    if (mode === "auto" || mode === "legible") {
+        body = (typeof data === "object" && data !== null) ? (0, legible_1.encodeLegibleKeys)(data, question) : String(data);
+    }
+    else if (mode === "typed") {
+        body = (typeof data === "object" && data !== null) ? (0, typed_1.typedEncode)(data) : String(data);
+    }
+    else if (mode === "doc") {
+        body = (typeof data === "object" && data !== null) ? (0, doc_1.encode)(data) : String(data);
+    }
+    else {
+        body = (typeof data === "object" && data !== null) ? (0, compact_1.compactEncode)(data) : String(data);
+    }
+    const rows = (0, legible_1.tableRows)(body);
+    // 2. Check grounding eligibility
+    let qToUse = question ? question.trim() : "";
+    if (grounded && isCountQuestion(qToUse) && rows > 0 && rows <= groundMaxRows) {
+        const chosenId = findIdColumn(data, idColumn);
+        if (chosenId !== null) {
+            qToUse = ground(qToUse, chosenId);
+        }
+    }
+    else if (idColumn !== undefined && idColumn !== null && Array.isArray(data) && data.length > 0 && typeof data[0] === "object" && data[0] !== null) {
+        if (!Object.keys(data[0]).includes(idColumn)) {
+            throw new Error(`id_column '${idColumn}' not found in data`);
+        }
+    }
+    // 3. Layout prompt with byte-identical data block
+    if (mode === "auto" || mode === "legible") {
+        if (plainCsv && (0, legible_1.isPlainTable)(body)) {
+            return "Data:\n" + body.slice(1) + "\n\nQuestion: " + (qToUse || question);
+        }
+        return (0, legible_1.layoutCounted)((0, legible_1.instructionFor)(body), body, qToUse || question);
+    }
+    return `Data:\n${body}\n\nQuestion: ${qToUse || question}`;
 }
