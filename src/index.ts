@@ -9,6 +9,7 @@ export * from "./optimizer";
 export * from "./streaming";
 export * from "./vercel";
 export * from "./ai";
+export * from "./compute";
 export * from "./middleware";
 export * from "./cli";
 export * as doc from "./doc";

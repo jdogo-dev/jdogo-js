@@ -276,3 +276,11 @@ export function formatQueryPrompt(
 }
 
 
+
+export {
+  formatComputePrompt,
+  parseComputeAnswer,
+  runCompute,
+  generateSchemaCard,
+  ComputeResult
+} from "./compute";
