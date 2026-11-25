@@ -15,14 +15,21 @@ export declare class EvalError extends Error {
 }
 export interface ComputeResult {
     ok: boolean;
-    value: number | null;
+    value: any;
     error: string | null;
 }
-export type AggName = "count" | "sum" | "avg" | "min" | "max";
+export type AggName = "count" | "count_distinct" | "sum" | "avg" | "min" | "max";
 export declare class Agg {
     name: AggName;
     path?: string[] | undefined;
     constructor(name: AggName, path?: string[] | undefined);
+}
+export declare class GroupBy {
+    groupPath: string[];
+    agg: Agg;
+    name: string;
+    order: "top" | "bottom";
+    constructor(groupPath: string[], agg: Agg, order?: string);
 }
 export type Cond = Or | And | Not | Compare | In | IsNull | IsNotNull;
 export declare class Or {
@@ -59,9 +66,9 @@ export declare class IsNotNull {
     constructor(path: string[]);
 }
 export declare class Query {
-    agg: Agg;
+    agg: Agg | GroupBy;
     cond?: Cond | undefined;
-    constructor(agg: Agg, cond?: Cond | undefined);
+    constructor(agg: Agg | GroupBy, cond?: Cond | undefined);
 }
 export interface Token {
     type: string;
@@ -80,6 +87,7 @@ export declare class Parser {
     parsePath(): string[];
     parseValue(): any;
     parseQuery(): Query;
+    parseGroupBy(): GroupBy;
     parseAgg(): Agg;
     parseCond(): Cond;
     parseTerm(): Cond;

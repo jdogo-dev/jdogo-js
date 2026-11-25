@@ -21,9 +21,11 @@ for (const v of vectors) {
     if (expected.ok) {
       if (expected.value === null) {
         assert.strictEqual(res.value, null, `[${name}] value mismatch on ${expression}`);
-      } else {
+      } else if (typeof expected.value === "number") {
         const diff = Math.abs(res.value - expected.value);
         assert(diff < 1e-4, `[${name}] value mismatch on ${expression}: expected ${expected.value}, got ${res.value}`);
+      } else {
+        assert.strictEqual(res.value, expected.value, `[${name}] value mismatch on ${expression}`);
       }
     } else {
       assert(res.error !== null, `[${name}] expected error on ${expression}`);
