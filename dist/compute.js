@@ -6,7 +6,7 @@
  * Zero execution of model text (no eval/Function).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.Parser = exports.Query = exports.IsNotNull = exports.IsNull = exports.In = exports.Compare = exports.Not = exports.And = exports.Or = exports.Agg = exports.EvalError = exports.ParseError = exports.COMPUTE_ROUTING_INSTRUCTION = exports.COMPUTE_INSTRUCTION = void 0;
+exports.Parser = exports.Query = exports.IsNotNull = exports.IsNull = exports.In = exports.Compare = exports.Not = exports.And = exports.Or = exports.GroupBy = exports.Agg = exports.EvalError = exports.ParseError = exports.COMPUTE_ROUTING_INSTRUCTION = exports.COMPUTE_INSTRUCTION = void 0;
 exports.isNeedRows = isNeedRows;
 exports.tokenize = tokenize;
 exports.parseExpression = parseExpression;
@@ -15,22 +15,24 @@ exports.generateSchemaCard = generateSchemaCard;
 exports.formatComputePrompt = formatComputePrompt;
 exports.parseComputeAnswer = parseComputeAnswer;
 const ai_1 = require("./ai");
-exports.COMPUTE_INSTRUCTION = "Write a query expression to answer the question: count | sum(col) | avg(col) | min(col) | max(col).\n" +
+exports.COMPUTE_INSTRUCTION = "Write a query expression to answer the question: count | count distinct(col) | sum(col) | avg(col) | min(col) | max(col) | group by col with count|sum(col)|avg(col).\n" +
     "Operators: = != < <= > >= in [..] is null / is not null and or not\n" +
     "For lists items[], write items.sku or items.length. Use double quotes for strings.\n" +
     "Examples:\n" +
     '  count where status = "SHIPPED"\n' +
+    '  count distinct(department)\n' +
+    '  group by department with count where active = false\n' +
     '  sum(amount) where customer.city = "Berlin"\n' +
-    "  count where items.length >= 3\n" +
     "Answer with one line: the expression only.";
-exports.COMPUTE_ROUTING_INSTRUCTION = "Write a query expression to answer the question: count | sum(col) | avg(col) | min(col) | max(col).\n" +
+exports.COMPUTE_ROUTING_INSTRUCTION = "Write a query expression to answer the question: count | count distinct(col) | sum(col) | avg(col) | min(col) | max(col) | group by col with count|sum(col)|avg(col).\n" +
     "Operators: = != < <= > >= in [..] is null / is not null and or not\n" +
     "For lists items[], write items.sku or items.length. Use double quotes for strings.\n" +
     "Examples:\n" +
     '  count where status = "SHIPPED"\n' +
+    '  count distinct(department)\n' +
+    '  group by department with count where active = false\n' +
     '  sum(amount) where customer.city = "Berlin"\n' +
-    "  count where items.length >= 3\n" +
-    "If the question asks to list records, retrieve specific fields, look up an entity, or perform operations not supported by the grammar (such as group-by, percentage/ratios, or row arithmetic like price * qty), answer: NEED_ROWS.\n" +
+    "If the question asks to list records, retrieve specific fields, look up an entity, or perform operations not supported by the grammar (such as percentage/ratios or row arithmetic like price * qty), answer: NEED_ROWS.\n" +
     "Answer with one line: the expression only, or NEED_ROWS.";
 const NEED_ROWS_RE = /\bNEED_ROWS\b/i;
 function isNeedRows(text) {
@@ -60,6 +62,15 @@ class Agg {
     }
 }
 exports.Agg = Agg;
+class GroupBy {
+    constructor(groupPath, agg, order = "top") {
+        this.groupPath = groupPath;
+        this.agg = agg;
+        this.name = "group_by";
+        this.order = order.toLowerCase() === "bottom" ? "bottom" : "top";
+    }
+}
+exports.GroupBy = GroupBy;
 class Or {
     constructor(left, right) {
         this.left = left;
@@ -117,7 +128,8 @@ exports.Query = Query;
 const KEYWORDS = new Set([
     "count", "sum", "avg", "min", "max",
     "where", "or", "and", "not", "in", "is",
-    "null", "true", "false"
+    "null", "true", "false",
+    "distinct", "group", "by", "with", "top", "bottom"
 ]);
 function tokenize(s) {
     const tokens = [];
@@ -306,27 +318,77 @@ class Parser {
         raiseParse(`Expected value literal but got ${tok.type} at pos ${tok.pos}`);
     }
     parseQuery() {
-        const agg = this.parseAgg();
+        const tok = this.current();
+        let agg;
+        if (tok.type === "GROUP" || tok.type === "TOP" || tok.type === "BOTTOM") {
+            agg = this.parseGroupBy();
+        }
+        else {
+            agg = this.parseAgg();
+        }
         let cond;
         if (this.peekType() === "WHERE") {
             this.consume("WHERE");
             cond = this.parseCond();
         }
         if (this.peekType() !== "EOF") {
-            const tok = this.current();
-            raiseParse(`Unexpected token ${tok.type} after query at pos ${tok.pos}`);
+            const t = this.current();
+            raiseParse(`Unexpected token ${t.type} after query at pos ${t.pos}`);
         }
         return new Query(agg, cond);
+    }
+    parseGroupBy() {
+        let order = "top";
+        if (this.peekType() === "TOP" || this.peekType() === "BOTTOM") {
+            order = this.consume().value.toLowerCase();
+        }
+        this.consume("GROUP");
+        this.consume("BY");
+        const groupPath = this.parsePath();
+        this.consume("WITH");
+        const subAgg = this.parseAgg();
+        if (!["count", "sum", "avg"].includes(subAgg.name)) {
+            raiseParse(`group by only supports count, sum, avg; got ${subAgg.name}`);
+        }
+        return new GroupBy(groupPath, subAgg, order);
     }
     parseAgg() {
         const tok = this.current();
         if (tok.type === "COUNT") {
             this.consume("COUNT");
+            if (this.peekType() === "DISTINCT") {
+                this.consume("DISTINCT");
+                this.consume("LPAREN");
+                const path = this.parsePath();
+                this.consume("RPAREN");
+                return new Agg("count_distinct", path);
+            }
+            else if (this.peekType() === "LPAREN") {
+                this.consume("LPAREN");
+                if (this.peekType() === "DISTINCT") {
+                    this.consume("DISTINCT");
+                    const path = this.parsePath();
+                    this.consume("RPAREN");
+                    return new Agg("count_distinct", path);
+                }
+                else if (this.peekType() === "RPAREN") {
+                    this.consume("RPAREN");
+                    return new Agg("count");
+                }
+                else {
+                    const path = this.parsePath();
+                    this.consume("RPAREN");
+                    return new Agg("count", path);
+                }
+            }
             return new Agg("count");
         }
         if (["SUM", "AVG", "MIN", "MAX"].includes(tok.type)) {
-            const name = this.consume().value;
+            const name = this.consume().value.toLowerCase();
             this.consume("LPAREN");
+            if (this.peekType() === "DISTINCT") {
+                raiseParse("distinct is only supported with count");
+            }
             const path = this.parsePath();
             this.consume("RPAREN");
             return new Agg(name, path);
@@ -684,16 +746,21 @@ function runCompute(expr, data) {
     try {
         const aggName = query.agg.name;
         if (data.length === 0) {
-            if (aggName === "count")
+            if (aggName === "count" || aggName === "count_distinct" || aggName === "sum")
                 return { ok: true, value: 0, error: null };
-            if (aggName === "sum")
-                return { ok: true, value: 0, error: null };
-            if (["avg", "min", "max"].includes(aggName))
+            if (["avg", "min", "max", "group_by"].includes(aggName))
                 return { ok: true, value: null, error: null };
         }
         const pathsToValidate = [];
-        if (query.agg.path)
-            pathsToValidate.push(query.agg.path);
+        if (query.agg instanceof GroupBy) {
+            pathsToValidate.push(query.agg.groupPath);
+            if (query.agg.agg.path)
+                pathsToValidate.push(query.agg.agg.path);
+        }
+        else {
+            if (query.agg.path)
+                pathsToValidate.push(query.agg.path);
+        }
         if (query.cond)
             pathsToValidate.push(...getCondPaths(query.cond));
         for (const p of pathsToValidate) {
@@ -707,6 +774,99 @@ function runCompute(expr, data) {
         }
         if (aggName === "count") {
             return { ok: true, value: matchingRows.length, error: null };
+        }
+        if (aggName === "count_distinct") {
+            const aggPath = query.agg.path;
+            if (!aggPath) {
+                return { ok: false, value: null, error: "count distinct requires column path" };
+            }
+            const uniqueVals = new Set();
+            for (const r of matchingRows) {
+                const vals = collectAggregateValues(r, aggPath, query.cond);
+                for (let v of vals) {
+                    if (v !== null && v !== undefined) {
+                        const typeStr = typeof v;
+                        let normVal = v;
+                        if (typeof v === "number" && Number.isInteger(v)) {
+                            normVal = Math.trunc(v);
+                        }
+                        uniqueVals.add(`${typeStr}:${normVal}`);
+                    }
+                }
+            }
+            return { ok: true, value: uniqueVals.size, error: null };
+        }
+        if (query.agg instanceof GroupBy) {
+            const groups = new Map();
+            for (const r of matchingRows) {
+                const gVals = getPathValues(r, query.agg.groupPath);
+                for (const gVal of gVals) {
+                    if (gVal !== null && gVal !== undefined) {
+                        if (!groups.has(gVal)) {
+                            groups.set(gVal, []);
+                        }
+                        groups.get(gVal).push(r);
+                    }
+                }
+            }
+            if (groups.size === 0) {
+                return { ok: true, value: null, error: null };
+            }
+            const subAggName = query.agg.agg.name;
+            const subAggPath = query.agg.agg.path;
+            const groupScores = [];
+            let gIdx = 0;
+            for (const [gKey, gRows] of groups.entries()) {
+                const currIdx = gIdx++;
+                let score = null;
+                if (subAggName === "count") {
+                    score = gRows.length;
+                }
+                else {
+                    const vals = [];
+                    for (const r of gRows) {
+                        const rowVals = collectAggregateValues(r, subAggPath, query.cond);
+                        for (const v of rowVals) {
+                            if (v !== null && v !== undefined) {
+                                if (typeof v !== "number") {
+                                    return { ok: false, value: null, error: `Non-numeric value in ${subAggName}: ${v}` };
+                                }
+                                vals.push(v);
+                            }
+                        }
+                    }
+                    if (vals.length === 0) {
+                        score = subAggName === "sum" ? 0 : null;
+                    }
+                    else if (subAggName === "sum") {
+                        score = vals.reduce((acc, x) => acc + x, 0);
+                    }
+                    else if (subAggName === "avg") {
+                        score = vals.reduce((acc, x) => acc + x, 0) / vals.length;
+                    }
+                }
+                if (score !== null) {
+                    groupScores.push({ score, idx: currIdx, key: gKey });
+                }
+            }
+            if (groupScores.length === 0) {
+                return { ok: true, value: null, error: null };
+            }
+            if (query.agg.order === "top") {
+                groupScores.sort((a, b) => {
+                    if (b.score !== a.score)
+                        return b.score - a.score;
+                    return a.idx - b.idx;
+                });
+            }
+            else {
+                groupScores.sort((a, b) => {
+                    if (a.score !== b.score)
+                        return a.score - b.score;
+                    return a.idx - b.idx;
+                });
+            }
+            return { ok: true, value: groupScores[0].key, error: null };
         }
         const aggPath = query.agg.path;
         if (!aggPath) {
