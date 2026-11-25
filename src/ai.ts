@@ -277,7 +277,7 @@ export function formatQueryPrompt(
 
 
 
-export {
+import {
   formatComputePrompt,
   parseComputeAnswer,
   runCompute,
@@ -287,3 +287,183 @@ export {
   COMPUTE_ROUTING_INSTRUCTION,
   isNeedRows
 } from "./compute";
+
+export {
+  formatComputePrompt,
+  parseComputeAnswer,
+  runCompute,
+  generateSchemaCard,
+  ComputeResult,
+  COMPUTE_INSTRUCTION,
+  COMPUTE_ROUTING_INSTRUCTION,
+  isNeedRows
+};
+
+export interface AskTokens {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  [key: string]: number | undefined;
+}
+
+export interface AskResult {
+  answer: any;
+  route: "compute" | "rows";
+  expression: string | null;
+  tokens: AskTokens | null;
+  fallbackUsed: boolean;
+  fallbackReason: "need_rows" | "unparseable" | "execution_error" | null;
+  rawReply: string | null;
+}
+
+export type AskLlmCallable = (prompt: string) => Promise<any> | any;
+
+function unpackLlmResponse(resp: any): { content: string; tokens: AskTokens | null } {
+  if (resp === null || resp === undefined) {
+    return { content: "", tokens: null };
+  }
+  if (typeof resp === "string") {
+    return { content: resp.trim(), tokens: null };
+  }
+  let content = "";
+  let tokens: AskTokens | null = null;
+  if (typeof resp === "object") {
+    if (resp.content !== undefined && typeof resp.content === "string") {
+      content = resp.content.trim();
+    } else if (resp.text !== undefined && typeof resp.text === "string") {
+      content = resp.text.trim();
+    } else if (resp.answer !== undefined && typeof resp.answer === "string") {
+      content = resp.answer.trim();
+    } else if (Array.isArray(resp.choices) && resp.choices.length > 0 && resp.choices[0]?.message?.content) {
+      content = String(resp.choices[0].message.content).trim();
+    } else {
+      content = String(resp).trim();
+    }
+
+    const rawTok = resp.tokens || resp.usage || resp.usage_metadata;
+    if (typeof rawTok === "object" && rawTok !== null) {
+      tokens = {};
+      for (const [k, v] of Object.entries(rawTok)) {
+        if (typeof v === "number") {
+          tokens[k] = v;
+        }
+      }
+    } else if (typeof rawTok === "number") {
+      tokens = { total_tokens: rawTok };
+    }
+  } else {
+    content = String(resp).trim();
+  }
+
+  return { content, tokens };
+}
+
+function mergeTokens(t1: AskTokens | null, t2: AskTokens | null): AskTokens | null {
+  if (!t1 && !t2) return null;
+  const merged: AskTokens = {};
+  for (const t of [t1, t2]) {
+    if (t) {
+      for (const [k, v] of Object.entries(t)) {
+        if (typeof v === "number") {
+          merged[k] = (merged[k] || 0) + v;
+        }
+      }
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : null;
+}
+
+export async function ask(
+  question: string,
+  data: unknown,
+  llm: AskLlmCallable,
+  options?: {
+    fallbackEnabled?: boolean;
+    mode?: "compact" | "auto" | "legible" | "doc" | "typed";
+    grounded?: boolean;
+  }
+): Promise<AskResult> {
+  const qClean = (question || "").trim();
+  const fallbackEnabled = options?.fallbackEnabled !== false;
+  const mode = options?.mode || "auto";
+  const grounded = options?.grounded || false;
+
+  // Step 1: Routing prompt with schema card
+  const routingPrompt = formatComputePrompt(qClean, data, "schema");
+  const resp1 = await llm(routingPrompt);
+  const { content: reply1, tokens: tokens1 } = unpackLlmResponse(resp1);
+
+  // Check for NEED_ROWS
+  if (isNeedRows(reply1)) {
+    if (!fallbackEnabled) {
+      return {
+        answer: null,
+        route: "rows",
+        expression: null,
+        tokens: tokens1,
+        fallbackUsed: false,
+        fallbackReason: "need_rows",
+        rawReply: reply1
+      };
+    }
+    const fallbackPrompt = formatQueryPrompt(qClean, data, mode, grounded);
+    const resp2 = await llm(fallbackPrompt);
+    const { content: reply2, tokens: tokens2 } = unpackLlmResponse(resp2);
+    return {
+      answer: reply2,
+      route: "rows",
+      expression: null,
+      tokens: mergeTokens(tokens1, tokens2),
+      fallbackUsed: true,
+      fallbackReason: "need_rows",
+      rawReply: reply2
+    };
+  }
+
+  // Check for valid compute expression
+  const expr = parseComputeAnswer(reply1);
+  let fallbackReason: "need_rows" | "unparseable" | "execution_error" | null = null;
+  if (expr !== null) {
+    const compRes = runCompute(expr, data);
+    if (compRes.ok) {
+      return {
+        answer: compRes.value,
+        route: "compute",
+        expression: expr,
+        tokens: tokens1,
+        fallbackUsed: false,
+        fallbackReason: null,
+        rawReply: reply1
+      };
+    }
+    fallbackReason = "execution_error";
+  } else {
+    fallbackReason = "unparseable";
+  }
+
+  if (!fallbackEnabled) {
+    return {
+      answer: null,
+      route: "compute",
+      expression: expr,
+      tokens: tokens1,
+      fallbackUsed: false,
+      fallbackReason,
+      rawReply: reply1
+    };
+  }
+
+  // Fallback to plain JDogo rows
+  const fallbackPrompt = formatQueryPrompt(qClean, data, mode, grounded);
+  const resp2 = await llm(fallbackPrompt);
+  const { content: reply2, tokens: tokens2 } = unpackLlmResponse(resp2);
+  return {
+    answer: reply2,
+    route: "rows",
+    expression: expr,
+    tokens: mergeTokens(tokens1, tokens2),
+    fallbackUsed: true,
+    fallbackReason,
+    rawReply: reply2
+  };
+}
