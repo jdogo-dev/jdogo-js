@@ -12,6 +12,7 @@ exports.isCountQuestion = isCountQuestion;
 exports.ground = ground;
 exports.parseGroundedAnswer = parseGroundedAnswer;
 exports.formatQueryPrompt = formatQueryPrompt;
+exports.ask = ask;
 const compact_1 = require("./compact");
 const typed_1 = require("./typed");
 const doc_1 = require("./doc");
@@ -261,7 +262,7 @@ function formatQueryPrompt(question, data, optionsOrMode = "auto", legacyGrounde
     }
     return `Data:\n${body}\n\nQuestion: ${qToUse || question}`;
 }
-var compute_1 = require("./compute");
+const compute_1 = require("./compute");
 Object.defineProperty(exports, "formatComputePrompt", { enumerable: true, get: function () { return compute_1.formatComputePrompt; } });
 Object.defineProperty(exports, "parseComputeAnswer", { enumerable: true, get: function () { return compute_1.parseComputeAnswer; } });
 Object.defineProperty(exports, "runCompute", { enumerable: true, get: function () { return compute_1.runCompute; } });
@@ -269,3 +270,142 @@ Object.defineProperty(exports, "generateSchemaCard", { enumerable: true, get: fu
 Object.defineProperty(exports, "COMPUTE_INSTRUCTION", { enumerable: true, get: function () { return compute_1.COMPUTE_INSTRUCTION; } });
 Object.defineProperty(exports, "COMPUTE_ROUTING_INSTRUCTION", { enumerable: true, get: function () { return compute_1.COMPUTE_ROUTING_INSTRUCTION; } });
 Object.defineProperty(exports, "isNeedRows", { enumerable: true, get: function () { return compute_1.isNeedRows; } });
+function unpackLlmResponse(resp) {
+    if (resp === null || resp === undefined) {
+        return { content: "", tokens: null };
+    }
+    if (typeof resp === "string") {
+        return { content: resp.trim(), tokens: null };
+    }
+    let content = "";
+    let tokens = null;
+    if (typeof resp === "object") {
+        if (resp.content !== undefined && typeof resp.content === "string") {
+            content = resp.content.trim();
+        }
+        else if (resp.text !== undefined && typeof resp.text === "string") {
+            content = resp.text.trim();
+        }
+        else if (resp.answer !== undefined && typeof resp.answer === "string") {
+            content = resp.answer.trim();
+        }
+        else if (Array.isArray(resp.choices) && resp.choices.length > 0 && resp.choices[0]?.message?.content) {
+            content = String(resp.choices[0].message.content).trim();
+        }
+        else {
+            content = String(resp).trim();
+        }
+        const rawTok = resp.tokens || resp.usage || resp.usage_metadata;
+        if (typeof rawTok === "object" && rawTok !== null) {
+            tokens = {};
+            for (const [k, v] of Object.entries(rawTok)) {
+                if (typeof v === "number") {
+                    tokens[k] = v;
+                }
+            }
+        }
+        else if (typeof rawTok === "number") {
+            tokens = { total_tokens: rawTok };
+        }
+    }
+    else {
+        content = String(resp).trim();
+    }
+    return { content, tokens };
+}
+function mergeTokens(t1, t2) {
+    if (!t1 && !t2)
+        return null;
+    const merged = {};
+    for (const t of [t1, t2]) {
+        if (t) {
+            for (const [k, v] of Object.entries(t)) {
+                if (typeof v === "number") {
+                    merged[k] = (merged[k] || 0) + v;
+                }
+            }
+        }
+    }
+    return Object.keys(merged).length > 0 ? merged : null;
+}
+async function ask(question, data, llm, options) {
+    const qClean = (question || "").trim();
+    const fallbackEnabled = options?.fallbackEnabled !== false;
+    const mode = options?.mode || "auto";
+    const grounded = options?.grounded || false;
+    // Step 1: Routing prompt with schema card
+    const routingPrompt = (0, compute_1.formatComputePrompt)(qClean, data, "schema");
+    const resp1 = await llm(routingPrompt);
+    const { content: reply1, tokens: tokens1 } = unpackLlmResponse(resp1);
+    // Check for NEED_ROWS
+    if ((0, compute_1.isNeedRows)(reply1)) {
+        if (!fallbackEnabled) {
+            return {
+                answer: null,
+                route: "rows",
+                expression: null,
+                tokens: tokens1,
+                fallbackUsed: false,
+                fallbackReason: "need_rows",
+                rawReply: reply1
+            };
+        }
+        const fallbackPrompt = formatQueryPrompt(qClean, data, mode, grounded);
+        const resp2 = await llm(fallbackPrompt);
+        const { content: reply2, tokens: tokens2 } = unpackLlmResponse(resp2);
+        return {
+            answer: reply2,
+            route: "rows",
+            expression: null,
+            tokens: mergeTokens(tokens1, tokens2),
+            fallbackUsed: true,
+            fallbackReason: "need_rows",
+            rawReply: reply2
+        };
+    }
+    // Check for valid compute expression
+    const expr = (0, compute_1.parseComputeAnswer)(reply1);
+    let fallbackReason = null;
+    if (expr !== null) {
+        const compRes = (0, compute_1.runCompute)(expr, data);
+        if (compRes.ok) {
+            return {
+                answer: compRes.value,
+                route: "compute",
+                expression: expr,
+                tokens: tokens1,
+                fallbackUsed: false,
+                fallbackReason: null,
+                rawReply: reply1
+            };
+        }
+        fallbackReason = "execution_error";
+    }
+    else {
+        fallbackReason = "unparseable";
+    }
+    if (!fallbackEnabled) {
+        return {
+            answer: null,
+            route: "compute",
+            expression: expr,
+            tokens: tokens1,
+            fallbackUsed: false,
+            fallbackReason,
+            rawReply: reply1
+        };
+    }
+    // Fallback to plain JDogo rows
+    const fallbackPrompt = formatQueryPrompt(qClean, data, mode, grounded);
+    const resp2 = await llm(fallbackPrompt);
+    const { content: reply2, tokens: tokens2 } = unpackLlmResponse(resp2);
+    return {
+        answer: reply2,
+        route: "rows",
+        expression: expr,
+        tokens: mergeTokens(tokens1, tokens2),
+        fallbackUsed: true,
+        fallbackReason,
+        rawReply: reply2
+    };
+}

@@ -21,4 +21,26 @@ export interface QueryPromptOptions {
     plainCsv?: boolean;
 }
 export declare function formatQueryPrompt(question: string, data: unknown, optionsOrMode?: QueryPromptOptions | "compact" | "auto" | "legible" | "doc" | "typed", legacyGrounded?: boolean): string;
-export { formatComputePrompt, parseComputeAnswer, runCompute, generateSchemaCard, ComputeResult, COMPUTE_INSTRUCTION, COMPUTE_ROUTING_INSTRUCTION, isNeedRows } from "./compute";
+import { formatComputePrompt, parseComputeAnswer, runCompute, generateSchemaCard, ComputeResult, COMPUTE_INSTRUCTION, COMPUTE_ROUTING_INSTRUCTION, isNeedRows } from "./compute";
+export { formatComputePrompt, parseComputeAnswer, runCompute, generateSchemaCard, ComputeResult, COMPUTE_INSTRUCTION, COMPUTE_ROUTING_INSTRUCTION, isNeedRows };
+export interface AskTokens {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    [key: string]: number | undefined;
+}
+export interface AskResult {
+    answer: any;
+    route: "compute" | "rows";
+    expression: string | null;
+    tokens: AskTokens | null;
+    fallbackUsed: boolean;
+    fallbackReason: "need_rows" | "unparseable" | "execution_error" | null;
+    rawReply: string | null;
+}
+export type AskLlmCallable = (prompt: string) => Promise<any> | any;
+export declare function ask(question: string, data: unknown, llm: AskLlmCallable, options?: {
+    fallbackEnabled?: boolean;
+    mode?: "compact" | "auto" | "legible" | "doc" | "typed";
+    grounded?: boolean;
+}): Promise<AskResult>;
