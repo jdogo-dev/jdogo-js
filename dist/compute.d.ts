@@ -5,6 +5,8 @@
  * Zero execution of model text (no eval/Function).
  */
 export declare const COMPUTE_INSTRUCTION: string;
+export declare const COMPUTE_ROUTING_INSTRUCTION: string;
+export declare function isNeedRows(text?: string | null): boolean;
 export declare class ParseError extends Error {
     constructor(message: string);
 }

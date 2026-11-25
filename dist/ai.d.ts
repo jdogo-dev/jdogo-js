@@ -21,4 +21,4 @@ export interface QueryPromptOptions {
     plainCsv?: boolean;
 }
 export declare function formatQueryPrompt(question: string, data: unknown, optionsOrMode?: QueryPromptOptions | "compact" | "auto" | "legible" | "doc" | "typed", legacyGrounded?: boolean): string;
-export { formatComputePrompt, parseComputeAnswer, runCompute, generateSchemaCard, ComputeResult } from "./compute";
+export { formatComputePrompt, parseComputeAnswer, runCompute, generateSchemaCard, ComputeResult, COMPUTE_INSTRUCTION, COMPUTE_ROUTING_INSTRUCTION, isNeedRows } from "./compute";
