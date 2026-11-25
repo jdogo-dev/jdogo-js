@@ -328,21 +328,72 @@ class Parser {
     }
     parseQuery() {
         const tok = this.current();
+        let order = "top";
+        let hasOrder = false;
+        if (tok.type === "TOP" || tok.type === "BOTTOM") {
+            const orderTok = this.consume();
+            order = orderTok.value.toLowerCase();
+            hasOrder = true;
+            if (this.peekType() === "NUMBER") {
+                const numTok = this.consume();
+                if (numTok.value !== 1) {
+                    raiseParse(`group by only supports top/bottom 1; got ${numTok.value}`);
+                }
+            }
+        }
+        const t = this.current();
+        let cond;
         let agg;
-        if (tok.type === "GROUP" || tok.type === "TOP" || tok.type === "BOTTOM") {
-            agg = this.parseGroupBy();
+        if (t.type === "GROUP") {
+            this.consume("GROUP");
+            this.consume("BY");
+            const groupPath = this.parsePath();
+            this.consume("WITH");
+            const subAgg = this.parseAgg();
+            if (!["count", "sum", "avg"].includes(subAgg.name)) {
+                raiseParse(`group by only supports count, sum, avg; got ${subAgg.name}`);
+            }
+            if (this.peekType() === "WHERE") {
+                this.consume("WHERE");
+                cond = this.parseCond();
+            }
+            agg = new GroupBy(groupPath, subAgg, order);
         }
         else {
             agg = this.parseAgg();
-        }
-        let cond;
-        if (this.peekType() === "WHERE") {
-            this.consume("WHERE");
-            cond = this.parseCond();
+            if (this.peekType() === "WHERE") {
+                this.consume("WHERE");
+                cond = this.parseCond();
+            }
+            if (this.peekType() === "GROUP") {
+                this.consume("GROUP");
+                this.consume("BY");
+                const groupPath = this.parsePath();
+                let subAgg;
+                if (this.peekType() === "WITH") {
+                    this.consume("WITH");
+                    subAgg = this.parseAgg();
+                }
+                else {
+                    subAgg = agg;
+                }
+                if (!["count", "sum", "avg"].includes(subAgg.name)) {
+                    raiseParse(`group by only supports count, sum, avg; got ${subAgg.name}`);
+                }
+                if (this.peekType() === "WHERE") {
+                    this.consume("WHERE");
+                    const c2 = this.parseCond();
+                    cond = cond ? new And(cond, c2) : c2;
+                }
+                agg = new GroupBy(groupPath, subAgg, order);
+            }
+            else if (hasOrder) {
+                raiseParse(`${order} only supported with group by`);
+            }
         }
         if (this.peekType() !== "EOF") {
-            const t = this.current();
-            raiseParse(`Unexpected token ${t.type} after query at pos ${t.pos}`);
+            const nextTok = this.current();
+            raiseParse(`Unexpected token ${nextTok.type} after query at pos ${nextTok.pos}`);
         }
         return new Query(agg, cond);
     }
@@ -350,6 +401,12 @@ class Parser {
         let order = "top";
         if (this.peekType() === "TOP" || this.peekType() === "BOTTOM") {
             order = this.consume().value.toLowerCase();
+            if (this.peekType() === "NUMBER") {
+                const numTok = this.consume();
+                if (numTok.value !== 1) {
+                    raiseParse(`group by only supports top/bottom 1; got ${numTok.value}`);
+                }
+            }
         }
         this.consume("GROUP");
         this.consume("BY");

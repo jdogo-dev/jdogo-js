@@ -52,6 +52,7 @@ __exportStar(require("./vercel"), exports);
 __exportStar(require("./ai"), exports);
 __exportStar(require("./compute"), exports);
 __exportStar(require("./middleware"), exports);
+__exportStar(require("./adapters"), exports);
 __exportStar(require("./cli"), exports);
 exports.doc = __importStar(require("./doc"));
 var doc_1 = require("./doc");
