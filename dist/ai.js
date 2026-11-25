@@ -4,7 +4,7 @@
  * Provides zero-shot system prompts, tool call wrappers, and LLM context utilities.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isNeedRows = exports.COMPUTE_ROUTING_INSTRUCTION = exports.COMPUTE_INSTRUCTION = exports.generateSchemaCard = exports.runCompute = exports.parseComputeAnswer = exports.formatComputePrompt = exports.STANDARD_JDOGO_SYSTEM_PROMPT = void 0;
+exports.isGroupByQuery = exports.isNeedRows = exports.COMPUTE_ROUTING_INSTRUCTION = exports.COMPUTE_INSTRUCTION = exports.generateSchemaCard = exports.runCompute = exports.parseComputeAnswer = exports.formatRoutingPrompt = exports.formatComputePrompt = exports.STANDARD_JDOGO_SYSTEM_PROMPT = void 0;
 exports.getSystemPromptHeader = getSystemPromptHeader;
 exports.wrapToolOutput = wrapToolOutput;
 exports.compressContext = compressContext;
@@ -264,12 +264,14 @@ function formatQueryPrompt(question, data, optionsOrMode = "auto", legacyGrounde
 }
 const compute_1 = require("./compute");
 Object.defineProperty(exports, "formatComputePrompt", { enumerable: true, get: function () { return compute_1.formatComputePrompt; } });
+Object.defineProperty(exports, "formatRoutingPrompt", { enumerable: true, get: function () { return compute_1.formatRoutingPrompt; } });
 Object.defineProperty(exports, "parseComputeAnswer", { enumerable: true, get: function () { return compute_1.parseComputeAnswer; } });
 Object.defineProperty(exports, "runCompute", { enumerable: true, get: function () { return compute_1.runCompute; } });
 Object.defineProperty(exports, "generateSchemaCard", { enumerable: true, get: function () { return compute_1.generateSchemaCard; } });
 Object.defineProperty(exports, "COMPUTE_INSTRUCTION", { enumerable: true, get: function () { return compute_1.COMPUTE_INSTRUCTION; } });
 Object.defineProperty(exports, "COMPUTE_ROUTING_INSTRUCTION", { enumerable: true, get: function () { return compute_1.COMPUTE_ROUTING_INSTRUCTION; } });
 Object.defineProperty(exports, "isNeedRows", { enumerable: true, get: function () { return compute_1.isNeedRows; } });
+Object.defineProperty(exports, "isGroupByQuery", { enumerable: true, get: function () { return compute_1.isGroupByQuery; } });
 function unpackLlmResponse(resp) {
     if (resp === null || resp === undefined) {
         return { content: "", tokens: null };
@@ -333,8 +335,9 @@ async function ask(question, data, llm, options) {
     const fallbackEnabled = options?.fallbackEnabled !== false;
     const mode = options?.mode || "auto";
     const grounded = options?.grounded || false;
+    const allowGroupBy = options?.allowGroupBy || false;
     // Step 1: Routing prompt with schema card
-    const routingPrompt = (0, compute_1.formatComputePrompt)(qClean, data, "schema");
+    const routingPrompt = (0, compute_1.formatRoutingPrompt)(qClean, data);
     const resp1 = await llm(routingPrompt);
     const { content: reply1, tokens: tokens1 } = unpackLlmResponse(resp1);
     // Check for NEED_ROWS
@@ -367,19 +370,24 @@ async function ask(question, data, llm, options) {
     const expr = (0, compute_1.parseComputeAnswer)(reply1);
     let fallbackReason = null;
     if (expr !== null) {
-        const compRes = (0, compute_1.runCompute)(expr, data);
-        if (compRes.ok) {
-            return {
-                answer: compRes.value,
-                route: "compute",
-                expression: expr,
-                tokens: tokens1,
-                fallbackUsed: false,
-                fallbackReason: null,
-                rawReply: reply1
-            };
+        if (!allowGroupBy && (0, compute_1.isGroupByQuery)(expr)) {
+            fallbackReason = "group_by_disabled";
         }
-        fallbackReason = "execution_error";
+        else {
+            const compRes = (0, compute_1.runCompute)(expr, data);
+            if (compRes.ok) {
+                return {
+                    answer: compRes.value,
+                    route: "compute",
+                    expression: expr,
+                    tokens: tokens1,
+                    fallbackUsed: false,
+                    fallbackReason: null,
+                    rawReply: reply1
+                };
+            }
+            fallbackReason = "execution_error";
+        }
     }
     else {
         fallbackReason = "unparseable";

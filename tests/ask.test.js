@@ -1,5 +1,5 @@
 const assert = require("assert");
-const { ask } = require("../dist");
+const { ask, formatRoutingPrompt } = require("../dist");
 
 console.log("=== Testing JDogo ask(question, data, llm) Pipeline (TypeScript / JS) ===");
 
@@ -24,7 +24,7 @@ async function runTests() {
 
     const res = await ask("How many engineers?", SAMPLE_DATA, mockLlm);
     assert.strictEqual(calls.length, 1);
-    assert(calls[0].includes("Schema:"));
+    assert.strictEqual(calls[0], formatRoutingPrompt("How many engineers?", SAMPLE_DATA));
     assert.strictEqual(res.route, "compute");
     assert.strictEqual(res.answer, 2);
     assert.strictEqual(res.fallbackUsed, false);
@@ -45,7 +45,7 @@ async function runTests() {
 
     const res = await ask("Which department has the most active users?", SAMPLE_DATA, mockLlm);
     assert.strictEqual(prompts.length, 2);
-    assert(prompts[0].includes("Schema:"));
+    assert.strictEqual(prompts[0], formatRoutingPrompt("Which department has the most active users?", SAMPLE_DATA));
     assert(prompts[1].includes("Data (4 rows):"));
     assert.strictEqual(res.route, "rows");
     assert.strictEqual(res.answer, "Engineering has 2 active members.");
@@ -105,6 +105,60 @@ async function runTests() {
     assert.strictEqual(res.answer, null);
     assert.strictEqual(res.fallbackUsed, false);
     assert.strictEqual(res.fallbackReason, "need_rows");
+  }
+
+  // Test 5b: Group-By Query Falls Back by Default
+  {
+    const prompts = [];
+    const mockLlm = async (prompt) => {
+      prompts.push(prompt);
+      if (prompts.length === 1) {
+        return "group by dept with count";
+      }
+      return "Engineering has 2 members.";
+    };
+
+    const res = await ask("Which department has the most users?", SAMPLE_DATA, mockLlm);
+    assert.strictEqual(prompts.length, 2);
+    assert.strictEqual(res.route, "rows");
+    assert.strictEqual(res.fallbackUsed, true);
+    assert.strictEqual(res.fallbackReason, "group_by_disabled");
+    assert.strictEqual(res.answer, "Engineering has 2 members.");
+  }
+
+  // Test 5c: Group-By Query Runs When allowGroupBy is true
+  {
+    const prompts = [];
+    const mockLlm = async (prompt) => {
+      prompts.push(prompt);
+      return "group by dept with count";
+    };
+
+    const res = await ask("Which department has the most users?", SAMPLE_DATA, mockLlm, { allowGroupBy: true });
+    assert.strictEqual(prompts.length, 1);
+    assert.strictEqual(res.route, "compute");
+    assert.strictEqual(res.fallbackUsed, false);
+    assert.strictEqual(res.fallbackReason, null);
+    assert.strictEqual(res.answer, "Engineering");
+  }
+
+  // Test 6: Prompt Byte-Identity to stored E8 items
+  {
+    const fs = require("fs");
+    const path = require("path");
+    const itemsPath = path.resolve(__dirname, "../../../review/routing/items_e8.json");
+    if (fs.existsSync(itemsPath)) {
+      const items = JSON.parse(fs.readFileSync(itemsPath, "utf-8")).test_cases;
+      for (const it of items.slice(0, 5)) {
+        const sentPrompts = [];
+        const mockLlm = async (p) => {
+          sentPrompts.push(p);
+          return "NEED_ROWS";
+        };
+        await ask(it.question, it.data, mockLlm, { fallbackEnabled: false });
+        assert.strictEqual(sentPrompts[0], formatRoutingPrompt(it.question, it.data), `Byte mismatch on ${it.id}`);
+      }
+    }
   }
 
   console.log("✓ ALL ask() TESTS PASSED IN TYPESCRIPT / JS!");

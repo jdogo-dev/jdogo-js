@@ -84,6 +84,7 @@ export declare class Parser {
     private current;
     private peekType;
     private consume;
+    private consumeIdent;
     parsePath(): string[];
     parseValue(): any;
     parseQuery(): Query;
@@ -95,7 +96,9 @@ export declare class Parser {
     parseCompare(): Cond;
 }
 export declare function parseExpression(expr: string): Query;
+export declare function isGroupByQuery(expr?: string | null): boolean;
 export declare function runCompute(expr: string, data: any): ComputeResult;
 export declare function generateSchemaCard(data: any): string;
 export declare function formatComputePrompt(question: string, data: any, view?: "schema" | "full"): string;
+export declare function formatRoutingPrompt(question: string, data: any): string;
 export declare function parseComputeAnswer(text?: string | null): string | null;
