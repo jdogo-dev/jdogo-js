@@ -12,6 +12,7 @@ import { compactEncode, compactDecode } from "./compact";
 import { typedEncode, typedDecode } from "./typed";
 import { encode as docEncode, decode as docDecode } from "./doc";
 import { estimateTokens } from "./optimizer";
+import { generateSchemaCard, runCompute } from "./compute";
 
 export const CLI_VERSION = "2.0.0";
 
@@ -74,6 +75,10 @@ export function runCli(args: string[]): number {
         return executeStats(rest);
       case "diff":
         return executeDiff(rest);
+      case "schemacard":
+        return executeSchemaCard(rest);
+      case "eval":
+        return executeEval(rest);
       case "gbnf":
         return executeGbnf(rest);
       default:
@@ -250,17 +255,70 @@ value ::= [^|\\n\\r]+
   return 0;
 }
 
+function executeSchemaCard(args: string[]): number {
+  let file: string | undefined;
+  let out: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-o" || args[i] === "--output") {
+      out = args[++i];
+    } else if (!file) {
+      file = args[i];
+    }
+  }
+
+  const raw = readInput(file);
+  const data = parseData(raw);
+  const card = generateSchemaCard(data);
+  writeOutput(card, out);
+  return 0;
+}
+
+function executeEval(args: string[]): number {
+  let expr: string | undefined;
+  let file: string | undefined;
+  let out: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-o" || args[i] === "--output") {
+      out = args[++i];
+    } else if (!expr) {
+      expr = args[i];
+    } else if (!file) {
+      file = args[i];
+    }
+  }
+
+  if (!expr) {
+    console.error("Error: Expression is required for eval command.");
+    return 1;
+  }
+
+  const raw = readInput(file);
+  const data = parseData(raw);
+  const res = runCompute(expr, data);
+  if (res.ok) {
+    writeOutput(String(res.value), out);
+    return 0;
+  } else {
+    console.error(`Compute Error: ${res.error}`);
+    return 1;
+  }
+}
+
 function printHelp(): void {
-  console.log(`usage: jdogo [-h] [-v] {compact,decode,stats,diff,gbnf} ...
+  console.log(`usage: jdogo [-h] [-v] {compact,decode,stats,diff,gbnf,schemacard,eval} ...
 
 JDogo CLI: Ultra-compact, LLM-optimized serialization and context management.
 
 Commands:
-  compact    Encode JSON to JDogo compact string
-  decode     Decode JDogo string to JSON
-  stats      Analyze token savings and cost reduction
-  diff       Compare two JDogo or JSON files
-  gbnf       Generate GBNF grammar for llama.cpp constrained generation
+  compact     Encode JSON to JDogo compact string
+  decode      Decode JDogo string to JSON
+  schemacard  Generate a compact JDogo Schema Card from tabular data
+  eval        Execute an AST query expression locally over tabular data
+  stats       Analyze token savings and cost reduction
+  diff        Compare two JDogo or JSON files
+  gbnf        Generate GBNF grammar for llama.cpp constrained generation
 
 Options:
   -h, --help     Show this help message
