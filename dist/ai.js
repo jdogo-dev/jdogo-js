@@ -4,7 +4,7 @@
  * Provides zero-shot system prompts, tool call wrappers, and LLM context utilities.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.generateSchemaCard = exports.runCompute = exports.parseComputeAnswer = exports.formatComputePrompt = exports.STANDARD_JDOGO_SYSTEM_PROMPT = void 0;
+exports.isNeedRows = exports.COMPUTE_ROUTING_INSTRUCTION = exports.COMPUTE_INSTRUCTION = exports.generateSchemaCard = exports.runCompute = exports.parseComputeAnswer = exports.formatComputePrompt = exports.STANDARD_JDOGO_SYSTEM_PROMPT = void 0;
 exports.getSystemPromptHeader = getSystemPromptHeader;
 exports.wrapToolOutput = wrapToolOutput;
 exports.compressContext = compressContext;
@@ -266,3 +266,6 @@ Object.defineProperty(exports, "formatComputePrompt", { enumerable: true, get: f
 Object.defineProperty(exports, "parseComputeAnswer", { enumerable: true, get: function () { return compute_1.parseComputeAnswer; } });
 Object.defineProperty(exports, "runCompute", { enumerable: true, get: function () { return compute_1.runCompute; } });
 Object.defineProperty(exports, "generateSchemaCard", { enumerable: true, get: function () { return compute_1.generateSchemaCard; } });
+Object.defineProperty(exports, "COMPUTE_INSTRUCTION", { enumerable: true, get: function () { return compute_1.COMPUTE_INSTRUCTION; } });
+Object.defineProperty(exports, "COMPUTE_ROUTING_INSTRUCTION", { enumerable: true, get: function () { return compute_1.COMPUTE_ROUTING_INSTRUCTION; } });
+Object.defineProperty(exports, "isNeedRows", { enumerable: true, get: function () { return compute_1.isNeedRows; } });

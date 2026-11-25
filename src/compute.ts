@@ -17,6 +17,27 @@ export const COMPUTE_INSTRUCTION =
   "  count where items.length >= 3\n" +
   "Answer with one line: the expression only.";
 
+export const COMPUTE_ROUTING_INSTRUCTION =
+  "Write a query expression to answer the question: count | sum(col) | avg(col) | min(col) | max(col).\n" +
+  "Operators: = != < <= > >= in [..] is null / is not null and or not\n" +
+  "For lists items[], write items.sku or items.length. Use double quotes for strings.\n" +
+  "Examples:\n" +
+  '  count where status = "SHIPPED"\n' +
+  '  sum(amount) where customer.city = "Berlin"\n' +
+  "  count where items.length >= 3\n" +
+  "If the question asks to list records, retrieve specific fields, look up an entity, or perform operations not supported by the grammar (such as group-by, percentage/ratios, or row arithmetic like price * qty), answer: NEED_ROWS.\n" +
+  "Answer with one line: the expression only, or NEED_ROWS.";
+
+const NEED_ROWS_RE = /\bNEED_ROWS\b/i;
+
+export function isNeedRows(text?: string | null): boolean {
+  if (!text || typeof text !== "string") {
+    return false;
+  }
+  return NEED_ROWS_RE.test(text);
+}
+
+
 export class ParseError extends Error {
   constructor(message: string) {
     super(message);
@@ -954,23 +975,24 @@ export function parseComputeAnswer(text?: string | null): string | null {
     // Strip leading labels
     line = line.replace(/^(?:expression|query|answer)\s*:\s*/i, "").trim();
 
+    // Strip surrounding backticks if present
+    if (line.startsWith("`") && line.endsWith("`") && line.length >= 2) {
+      line = line.slice(1, -1).trim();
+    }
+    // Strip trailing period if present
+    if (line.endsWith(".")) {
+      line = line.slice(0, -1).trim();
+    }
+    if (line.startsWith("`") && line.endsWith("`") && line.length >= 2) {
+      line = line.slice(1, -1).trim();
+    }
+
+    if (!line) continue;
+
     try {
       parseExpression(line);
       return line;
     } catch {}
-
-    const m = /\b(count(?:\s+where\s+.*)?|(?:sum|avg|min|max)\s*\(.*?\)(?:\s+where\s+.*)?)/i.exec(line);
-    if (m) {
-      const candidate = m[1].trim();
-      const tokensInLine = candidate.split(/\s+/);
-      for (let k = tokensInLine.length; k > 0; k--) {
-        const subCand = tokensInLine.slice(0, k).join(" ").replace(/[\s.;,-]+$/, "");
-        try {
-          parseExpression(subCand);
-          return subCand;
-        } catch {}
-      }
-    }
   }
 
   return null;

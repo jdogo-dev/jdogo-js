@@ -282,5 +282,8 @@ export {
   parseComputeAnswer,
   runCompute,
   generateSchemaCard,
-  ComputeResult
+  ComputeResult,
+  COMPUTE_INSTRUCTION,
+  COMPUTE_ROUTING_INSTRUCTION,
+  isNeedRows
 } from "./compute";
