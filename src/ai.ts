@@ -279,24 +279,28 @@ export function formatQueryPrompt(
 
 import {
   formatComputePrompt,
+  formatRoutingPrompt,
   parseComputeAnswer,
   runCompute,
   generateSchemaCard,
   ComputeResult,
   COMPUTE_INSTRUCTION,
   COMPUTE_ROUTING_INSTRUCTION,
-  isNeedRows
+  isNeedRows,
+  isGroupByQuery
 } from "./compute";
 
 export {
   formatComputePrompt,
+  formatRoutingPrompt,
   parseComputeAnswer,
   runCompute,
   generateSchemaCard,
   ComputeResult,
   COMPUTE_INSTRUCTION,
   COMPUTE_ROUTING_INSTRUCTION,
-  isNeedRows
+  isNeedRows,
+  isGroupByQuery
 };
 
 export interface AskTokens {
@@ -312,7 +316,7 @@ export interface AskResult {
   expression: string | null;
   tokens: AskTokens | null;
   fallbackUsed: boolean;
-  fallbackReason: "need_rows" | "unparseable" | "execution_error" | null;
+  fallbackReason: "need_rows" | "unparseable" | "execution_error" | "group_by_disabled" | null;
   rawReply: string | null;
 }
 
@@ -381,15 +385,17 @@ export async function ask(
     fallbackEnabled?: boolean;
     mode?: "compact" | "auto" | "legible" | "doc" | "typed";
     grounded?: boolean;
+    allowGroupBy?: boolean;
   }
 ): Promise<AskResult> {
   const qClean = (question || "").trim();
   const fallbackEnabled = options?.fallbackEnabled !== false;
   const mode = options?.mode || "auto";
   const grounded = options?.grounded || false;
+  const allowGroupBy = options?.allowGroupBy || false;
 
   // Step 1: Routing prompt with schema card
-  const routingPrompt = formatComputePrompt(qClean, data, "schema");
+  const routingPrompt = formatRoutingPrompt(qClean, data);
   const resp1 = await llm(routingPrompt);
   const { content: reply1, tokens: tokens1 } = unpackLlmResponse(resp1);
 
@@ -422,21 +428,25 @@ export async function ask(
 
   // Check for valid compute expression
   const expr = parseComputeAnswer(reply1);
-  let fallbackReason: "need_rows" | "unparseable" | "execution_error" | null = null;
+  let fallbackReason: "need_rows" | "unparseable" | "execution_error" | "group_by_disabled" | null = null;
   if (expr !== null) {
-    const compRes = runCompute(expr, data);
-    if (compRes.ok) {
-      return {
-        answer: compRes.value,
-        route: "compute",
-        expression: expr,
-        tokens: tokens1,
-        fallbackUsed: false,
-        fallbackReason: null,
-        rawReply: reply1
-      };
+    if (!allowGroupBy && isGroupByQuery(expr)) {
+      fallbackReason = "group_by_disabled";
+    } else {
+      const compRes = runCompute(expr, data);
+      if (compRes.ok) {
+        return {
+          answer: compRes.value,
+          route: "compute",
+          expression: expr,
+          tokens: tokens1,
+          fallbackUsed: false,
+          fallbackReason: null,
+          rawReply: reply1
+        };
+      }
+      fallbackReason = "execution_error";
     }
-    fallbackReason = "execution_error";
   } else {
     fallbackReason = "unparseable";
   }

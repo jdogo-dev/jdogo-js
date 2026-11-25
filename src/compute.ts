@@ -8,26 +8,25 @@
 import { formatQueryPrompt } from "./ai";
 
 export const COMPUTE_INSTRUCTION =
-  "Write a query expression to answer the question: count | count distinct(col) | sum(col) | avg(col) | min(col) | max(col) | group by col with count|sum(col)|avg(col).\n" +
+  "Write a query expression to answer the question: count | count distinct(col) | sum(col) | avg(col) | min(col) | max(col) | [top|bottom] group by col with count|sum(col)|avg(col).\n" +
   "Operators: = != < <= > >= in [..] is null / is not null and or not\n" +
   "For lists items[], write items.sku or items.length. Use double quotes for strings.\n" +
   "Examples:\n" +
   '  count where status = "SHIPPED"\n' +
-  '  count distinct(department)\n' +
-  '  group by department with count where active = false\n' +
-  '  sum(amount) where customer.city = "Berlin"\n' +
+  '  count distinct(city)\n' +
+  '  group by team with sum(points)\n' +
+  '  count where items.length >= 3\n' +
   "Answer with one line: the expression only.";
 
 export const COMPUTE_ROUTING_INSTRUCTION =
-  "Write a query expression to answer the question: count | count distinct(col) | sum(col) | avg(col) | min(col) | max(col) | group by col with count|sum(col)|avg(col).\n" +
+  "Write a query expression to answer the question: count | count distinct(col) | sum(col) | avg(col) | min(col) | max(col).\n" +
   "Operators: = != < <= > >= in [..] is null / is not null and or not\n" +
   "For lists items[], write items.sku or items.length. Use double quotes for strings.\n" +
   "Examples:\n" +
   '  count where status = "SHIPPED"\n' +
-  '  count distinct(department)\n' +
-  '  group by department with count where active = false\n' +
-  '  sum(amount) where customer.city = "Berlin"\n' +
-  "If the question asks to list records, retrieve specific fields, look up an entity, or perform operations not supported by the grammar (such as percentage/ratios or row arithmetic like price * qty), answer: NEED_ROWS.\n" +
+  '  count distinct(city)\n' +
+  '  count where items.length >= 3\n' +
+  "If the question asks to list records, retrieve specific fields, look up an entity, or perform operations not supported by the grammar (such as group-by, percentage/ratios, or row arithmetic like price * qty), answer: NEED_ROWS.\n" +
   "Answer with one line: the expression only, or NEED_ROWS.";
 
 const NEED_ROWS_RE = /\bNEED_ROWS\b/i;
@@ -266,8 +265,17 @@ export class Parser {
     return tok;
   }
 
+  private consumeIdent(): Token {
+    const tok = this.current();
+    if (tok.type === "IDENT" || ["GROUP", "BY", "TOP", "BOTTOM", "WITH", "DISTINCT"].includes(tok.type)) {
+      this.pos++;
+      return tok;
+    }
+    raiseParse(`Expected identifier but got ${tok.type} at pos ${tok.pos}`);
+  }
+
   public parsePath(): string[] {
-    const tok = this.consume("IDENT");
+    const tok = this.consumeIdent();
     if (this.peekType() === "LBRACKET") {
       this.consume("LBRACKET");
       this.consume("RBRACKET");
@@ -275,7 +283,7 @@ export class Parser {
     const parts = [tok.value as string];
     while (this.peekType() === "DOT") {
       this.consume("DOT");
-      const sub = this.consume("IDENT");
+      const sub = this.consumeIdent();
       if (this.peekType() === "LBRACKET") {
         this.consume("LBRACKET");
         this.consume("RBRACKET");
@@ -464,6 +472,18 @@ export function parseExpression(expr: string): Query {
   const tokens = tokenize(expr);
   const parser = new Parser(tokens);
   return parser.parseQuery();
+}
+
+export function isGroupByQuery(expr?: string | null): boolean {
+  if (!expr || typeof expr !== "string") {
+    return false;
+  }
+  try {
+    const q = parseExpression(expr);
+    return q.agg instanceof GroupBy;
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -840,15 +860,17 @@ export function runCompute(expr: string, data: any): ComputeResult {
       }
 
       if (query.agg.order === "top") {
-        groupScores.sort((a, b) => {
-          if (b.score !== a.score) return b.score - a.score;
-          return a.idx - b.idx;
-        });
+        groupScores.sort((a, b) => b.score - a.score);
       } else {
-        groupScores.sort((a, b) => {
-          if (a.score !== b.score) return a.score - b.score;
-          return a.idx - b.idx;
-        });
+        groupScores.sort((a, b) => a.score - b.score);
+      }
+
+      const winningScore = groupScores[0].score;
+      const tied = groupScores.filter((g) => Math.abs(g.score - winningScore) < 1e-9);
+      if (tied.length > 1) {
+        tied.sort((a, b) => a.idx - b.idx);
+        const tiedKeysStr = tied.map((g) => String(g.key)).join(", ");
+        return { ok: false, value: null, error: `Tie between groups: ${tiedKeysStr}` };
       }
 
       return { ok: true, value: groupScores[0].key, error: null };
@@ -1119,8 +1141,15 @@ export function formatComputePrompt(
   throw new Error(`Unknown view: ${view}. Expected 'schema' or 'full'.`);
 }
 
+export function formatRoutingPrompt(question: string, data: any): string {
+  const qStr = question ? question.trim() : "";
+  const card = generateSchemaCard(data);
+  return `${COMPUTE_ROUTING_INSTRUCTION}\n\n${card}\n\nQuestion: ${qStr}`;
+}
+
 export function parseComputeAnswer(text?: string | null): string | null {
   if (!text) return null;
+  if (isNeedRows(text)) return null;
 
   let cleaned = text.trim();
 
