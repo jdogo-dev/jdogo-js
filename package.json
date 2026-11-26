@@ -1,6 +1,6 @@
 {
   "name": "jdogo",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Ultra-compact, LLM-optimized serialization format and context management SDK for TypeScript/JavaScript",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

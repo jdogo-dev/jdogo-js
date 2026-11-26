@@ -49,9 +49,9 @@ const users = [
 const compactStr = stringify(users);
 console.log(compactStr);
 // Output:
-// @id,name,role
-// 1|Alice|admin
-// 2|Bob|developer
+// @id+,name,role
+// 1,Alice,admin
+// 1,Bob,developer
 
 // 2. Deserialization
 const restored = parse(compactStr);

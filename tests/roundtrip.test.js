@@ -11,9 +11,14 @@ const testData = [
 
 const compactStr = jdogo.stringify(testData);
 console.log("Compact Payload:\n" + compactStr);
-assert(compactStr.startsWith("@id,name,score,active\n"), "Must start with header");
-assert(compactStr.includes("1|Alice|95.5|true"), "Must include row 1");
-assert(compactStr.includes("2|Bob|88|false") || compactStr.includes("2|Bob|88.0|false"), "Must include row 2");
+// stringify writes the document format, the same text as docEncode and Java's DocCodec
+assert.strictEqual(compactStr, jdogo.docEncode(testData));
+assert(compactStr.startsWith("@id+,name,score,active\n"), "Must start with header");
+assert.deepStrictEqual(jdogo.parse(compactStr), testData);
+// Text written by the 1.x format still parses
+const v1Str = jdogo.stringify(testData, "v1");
+assert(v1Str.includes("1|Alice|95.5|true"), "v1 must include row 1");
+assert.deepStrictEqual(jdogo.parse(v1Str), testData);
 
 const decoded = jdogo.parse(compactStr);
 assert.strictEqual(decoded.length, 2);
@@ -26,7 +31,9 @@ assert.strictEqual(decoded[1].active, false);
 // 2. Escaping
 const escapeData = [{ msg: "Hello | World\nNew Line", path: "C:\\Windows" }];
 const escapedStr = jdogo.stringify(escapeData);
-assert(escapedStr.includes("Hello \\| World\\nNew Line"));
+assert(escapedStr.includes("Hello | World\\nNew Line"));
+assert(jdogo.stringify(escapeData, "v1").includes("Hello \\| World\\nNew Line"));
+assert.deepStrictEqual(jdogo.parse(escapedStr), escapeData);
 const decodedEscape = jdogo.parse(escapedStr);
 const item = Array.isArray(decodedEscape) ? decodedEscape[0] : decodedEscape;
 assert.strictEqual(item.msg, "Hello | World\nNew Line");
@@ -66,6 +73,22 @@ assert.throws(() => {
 assert.throws(() => {
   jdogo.compactDecode(oversizedPayload, { maxCollectionSize: 1 });
 }, /Collection size exceeds/);
+
+// 6. stringify never writes text parse refuses; every conformance vector round-trips
+let deep64 = "leaf";
+for (let i = 0; i < 64; i++) deep64 = [deep64];
+assert.deepStrictEqual(jdogo.parse(jdogo.stringify(deep64)), deep64);
+assert.throws(() => jdogo.stringify([deep64]), /Maximum recursion depth exceeded/);
+assert.throws(() => jdogo.stringify({}, "nope"), /unknown mode/);
+assert.throws(() => jdogo.parse("@id,n\n1|a", "doc"));
+const vectors = require("../../../conformance_encode_vectors.json");
+let exact = 0;
+for (const v of vectors) {
+  if (!v.js_exact) continue;
+  assert.deepStrictEqual(jdogo.parse(jdogo.stringify(v.data)), v.data, v.id);
+  exact++;
+}
+assert(exact > 150, `expected most vectors to be JS-exact, got ${exact}`);
 
 console.log("All TypeScript SDK tests passed successfully!");
 

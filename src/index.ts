@@ -19,6 +19,7 @@ export { encode as docEncode, decode as docDecode, iterDecode as iterDocDecode, 
 import { compactEncode, compactDecode } from "./compact";
 import { encodeLegibleKeys } from "./legible";
 import { typedEncode, typedDecode } from "./typed";
+import { encode as docEncode, decode as docDecode } from "./doc";
 
 /**
  * Readable JDogo: full key names and full values, with no deltas, hoisted prefixes or ditto marks.
@@ -29,15 +30,52 @@ export function encodeReadable(obj: unknown): string {
   return encodeLegibleKeys(obj);
 }
 
-export function stringify(obj: unknown, mode: "compact" | "typed" = "compact"): string {
-  return mode === "typed" ? typedEncode(obj) : compactEncode(obj);
+export const MAX_DEPTH = 64;
+
+/** Refuse values nested deeper than every JDogo decoder reads, so stringify never writes text parse would reject. */
+function checkDepth(obj: unknown, maxDepth: number = MAX_DEPTH): void {
+  const stack: Array<[unknown, number]> = [[obj, 1]];
+  while (stack.length) {
+    const [v, d] = stack.pop()!;
+    if (v === null || typeof v !== "object") continue;
+    if (d > maxDepth) throw new Error(`Maximum recursion depth exceeded: ${d} > ${maxDepth}`);
+    const children = Array.isArray(v) ? v : Object.values(v as Record<string, unknown>);
+    for (const c of children) stack.push([c, d + 1]);
+  }
 }
 
-export function parse(text: string): unknown {
-  if (text.trim().startsWith("!JDOGO/2")) {
-    return typedDecode(text);
+export type StringifyMode = "compact" | "typed" | "readable" | "v1";
+
+/**
+ * Serialize to JDogo text. "compact" (default) is the lossless document format, the same text as
+ * docEncode and Java's DocCodec.encode. "v1" writes the older 1.x pipe-delimited format, kept only
+ * for systems that still read it; it is not lossless.
+ */
+export function stringify(obj: unknown, mode: StringifyMode = "compact"): string {
+  if (mode !== "v1") checkDepth(obj);
+  switch (mode) {
+    case "typed": return typedEncode(obj);
+    case "readable": return encodeLegibleKeys(obj);
+    case "v1": return compactEncode(obj);
+    case "compact": return docEncode(obj);
+    default: throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, typed, readable or v1`);
   }
-  return compactDecode(text);
+}
+
+/**
+ * Parse JDogo text. format "auto" (default) reads typed (!JDOGO/2) and document text, and falls
+ * back to the 1.x reader when the text is not a valid document, so older text still parses.
+ */
+export function parse(text: string, format: "auto" | "doc" | "v1" = "auto"): unknown {
+  if (format === "v1") return compactDecode(text);
+  if (text.trim().startsWith("!JDOGO/2")) return typedDecode(text);
+  if (format === "doc") return docDecode(text);
+  if (format !== "auto") throw new Error(`unknown format ${JSON.stringify(format)}: use auto, doc or v1`);
+  try {
+    return docDecode(text);
+  } catch {
+    return compactDecode(text);
+  }
 }
 
 export function toColumnar(text: string): Record<string, unknown[]> {
@@ -57,7 +95,7 @@ export function toColumnar(text: string): Record<string, unknown[]> {
 }
 
 export const JDogo = {
-  encode: (obj: unknown, mode: "compact" | "typed" = "compact"): string => stringify(obj, mode),
+  encode: (obj: unknown, mode: StringifyMode = "compact"): string => stringify(obj, mode),
   decode: (text: string): unknown => parse(text),
   toColumnar,
   stringify,
