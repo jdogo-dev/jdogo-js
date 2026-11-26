@@ -40,7 +40,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.DocStreamWriter = exports.DocStreamReader = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.doc = void 0;
+exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.MAX_DEPTH = exports.DocStreamWriter = exports.DocStreamReader = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.doc = void 0;
 exports.encodeReadable = encodeReadable;
 exports.stringify = stringify;
 exports.parse = parse;
@@ -65,6 +65,7 @@ Object.defineProperty(exports, "DocStreamWriter", { enumerable: true, get: funct
 const compact_1 = require("./compact");
 const legible_1 = require("./legible");
 const typed_1 = require("./typed");
+const doc_2 = require("./doc");
 /**
  * Readable JDogo: full key names and full values, with no deltas, hoisted prefixes or ditto marks.
  * Larger than docEncode, but easy to read in logs. Decode it with docDecode. Same output as the
@@ -73,14 +74,56 @@ const typed_1 = require("./typed");
 function encodeReadable(obj) {
     return (0, legible_1.encodeLegibleKeys)(obj);
 }
-function stringify(obj, mode = "compact") {
-    return mode === "typed" ? (0, typed_1.typedEncode)(obj) : (0, compact_1.compactEncode)(obj);
-}
-function parse(text) {
-    if (text.trim().startsWith("!JDOGO/2")) {
-        return (0, typed_1.typedDecode)(text);
+exports.MAX_DEPTH = 64;
+/** Refuse values nested deeper than every JDogo decoder reads, so stringify never writes text parse would reject. */
+function checkDepth(obj, maxDepth = exports.MAX_DEPTH) {
+    const stack = [[obj, 1]];
+    while (stack.length) {
+        const [v, d] = stack.pop();
+        if (v === null || typeof v !== "object")
+            continue;
+        if (d > maxDepth)
+            throw new Error(`Maximum recursion depth exceeded: ${d} > ${maxDepth}`);
+        const children = Array.isArray(v) ? v : Object.values(v);
+        for (const c of children)
+            stack.push([c, d + 1]);
     }
-    return (0, compact_1.compactDecode)(text);
+}
+/**
+ * Serialize to JDogo text. "compact" (default) is the lossless document format, the same text as
+ * docEncode and Java's DocCodec.encode. "v1" writes the older 1.x pipe-delimited format, kept only
+ * for systems that still read it; it is not lossless.
+ */
+function stringify(obj, mode = "compact") {
+    if (mode !== "v1")
+        checkDepth(obj);
+    switch (mode) {
+        case "typed": return (0, typed_1.typedEncode)(obj);
+        case "readable": return (0, legible_1.encodeLegibleKeys)(obj);
+        case "v1": return (0, compact_1.compactEncode)(obj);
+        case "compact": return (0, doc_2.encode)(obj);
+        default: throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, typed, readable or v1`);
+    }
+}
+/**
+ * Parse JDogo text. format "auto" (default) reads typed (!JDOGO/2) and document text, and falls
+ * back to the 1.x reader when the text is not a valid document, so older text still parses.
+ */
+function parse(text, format = "auto") {
+    if (format === "v1")
+        return (0, compact_1.compactDecode)(text);
+    if (text.trim().startsWith("!JDOGO/2"))
+        return (0, typed_1.typedDecode)(text);
+    if (format === "doc")
+        return (0, doc_2.decode)(text);
+    if (format !== "auto")
+        throw new Error(`unknown format ${JSON.stringify(format)}: use auto, doc or v1`);
+    try {
+        return (0, doc_2.decode)(text);
+    }
+    catch {
+        return (0, compact_1.compactDecode)(text);
+    }
 }
 function toColumnar(text) {
     const rows = parse(text);
