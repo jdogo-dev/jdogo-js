@@ -45,3 +45,30 @@ console.log("=== Testing StreamingJDogoDecoder ===");
   console.log("✓ AsyncGenerator decodeStream passed");
   console.log("ALL STREAMING TESTS PASSED!");
 })();
+
+// Document-format stream writer and reader (DocStreamWriter / DocStreamReader).
+{
+  const { DocStreamReader, DocStreamWriter, docDecode } = require("../dist/index.js");
+  const assert = require("assert");
+  const rows = [
+    { "a,b": "007", n: "", t: true, x: "a\nb", k: 1.5 },
+    { "a,b": "007", n: "null", t: true, x: "ok", k: 0 },
+    { "a,b": "007", t: true, k: 2.25 },
+  ];
+  const w = new DocStreamWriter();
+  let wire = w.header(["a,b", "n", "t", "x", "k"]);
+  for (const r of rows) wire += w.row(r);
+  assert.deepStrictEqual(docDecode(wire), rows);
+  // Fed one character at a time, CRLF line endings included.
+  const reader = new DocStreamReader();
+  const got = [];
+  for (const ch of wire.replace(/\n/g, "\r\n")) got.push(...reader.feed(ch));
+  got.push(...reader.end());
+  assert.deepStrictEqual(got, rows);
+  assert.throws(() => w.row({ zz: 1 }), /not columns/);
+  const one = new DocStreamWriter();
+  one.header(["a"]);
+  assert.throws(() => one.row({}), /one-column/);
+  assert.throws(() => new DocStreamReader().feed("@=a\n1\n"), /tables/);
+  console.log("DocStreamWriter / DocStreamReader tests passed");
+}

@@ -5,7 +5,9 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.inferType = inferType;
 exports.typedEncode = typedEncode;
+exports.typedEncodeV1 = typedEncodeV1;
 exports.typedDecode = typedDecode;
+const doc_1 = require("./doc");
 const compact_1 = require("./compact");
 const MAGIC_HEADER = "!JDOGO/2 @mode TYPED";
 function inferType(val) {
@@ -26,7 +28,21 @@ function inferType(val) {
         return "map";
     return "string";
 }
+const DOC_MARKER = "!JDOGO/2 @doc\n";
+/**
+ * Typed JDogo, as the Java SDK writes it: the '!JDOGO/2 @doc' line, then the JDogo document (docEncode),
+ * which keeps every JSON type exactly. Java, Python and TypeScript read it.
+ */
 function typedEncode(obj) {
+    if (obj === null || obj === undefined)
+        return "!JDOGO/2 @mode TYPED\nnull"; // as Java writes null
+    return DOC_MARKER + (0, doc_1.encode)(obj);
+}
+/**
+ * The older typed layout ('@mode TYPED', '|'-separated rows). Kept for reference; it lost values such as
+ * strings containing '|' or ',' and empty objects, and Java does not read it.
+ */
+function typedEncodeV1(obj) {
     if (obj === null || obj === undefined) {
         return `${MAGIC_HEADER}\nnull`;
     }
@@ -92,6 +108,10 @@ function typedDecode(text, options = {}) {
     const maxCollection = options.maxCollectionSize ?? compact_1.DEFAULT_MAX_COLLECTION_SIZE;
     if (new TextEncoder().encode(text).length > maxPayload) {
         throw new Error(`Payload size exceeds maximum allowed limit of ${maxPayload} bytes`);
+    }
+    for (const marker of [DOC_MARKER, "!JDOGO/2 @doc\r\n"]) {
+        if (text.startsWith(marker))
+            return (0, doc_1.decode)(text.slice(marker.length), 64, maxCollection);
     }
     let s = text.trim();
     if (s.startsWith(MAGIC_HEADER)) {

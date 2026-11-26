@@ -40,7 +40,8 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.doc = void 0;
+exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.DocStreamWriter = exports.DocStreamReader = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.doc = void 0;
+exports.encodeReadable = encodeReadable;
 exports.stringify = stringify;
 exports.parse = parse;
 exports.toColumnar = toColumnar;
@@ -59,8 +60,19 @@ var doc_1 = require("./doc");
 Object.defineProperty(exports, "docEncode", { enumerable: true, get: function () { return doc_1.encode; } });
 Object.defineProperty(exports, "docDecode", { enumerable: true, get: function () { return doc_1.decode; } });
 Object.defineProperty(exports, "iterDocDecode", { enumerable: true, get: function () { return doc_1.iterDecode; } });
+Object.defineProperty(exports, "DocStreamReader", { enumerable: true, get: function () { return doc_1.DocStreamReader; } });
+Object.defineProperty(exports, "DocStreamWriter", { enumerable: true, get: function () { return doc_1.DocStreamWriter; } });
 const compact_1 = require("./compact");
+const legible_1 = require("./legible");
 const typed_1 = require("./typed");
+/**
+ * Readable JDogo: full key names and full values, with no deltas, hoisted prefixes or ditto marks.
+ * Larger than docEncode, but easy to read in logs. Decode it with docDecode. Same output as the
+ * Java (DocCodec.encodeLegibleKeys) and Python (encode_readable) SDKs.
+ */
+function encodeReadable(obj) {
+    return (0, legible_1.encodeLegibleKeys)(obj);
+}
 function stringify(obj, mode = "compact") {
     return mode === "typed" ? (0, typed_1.typedEncode)(obj) : (0, compact_1.compactEncode)(obj);
 }
@@ -94,9 +106,9 @@ exports.JDogo = {
     parse
 };
 exports.legible = __importStar(require("./legible"));
-var legible_1 = require("./legible");
-Object.defineProperty(exports, "encodeLegibleKeys", { enumerable: true, get: function () { return legible_1.encodeLegibleKeys; } });
-Object.defineProperty(exports, "encodeLegibleKeysDense", { enumerable: true, get: function () { return legible_1.encodeLegibleKeysDense; } });
-Object.defineProperty(exports, "instructionFor", { enumerable: true, get: function () { return legible_1.instructionFor; } });
-Object.defineProperty(exports, "formatPrompt", { enumerable: true, get: function () { return legible_1.formatPrompt; } });
-Object.defineProperty(exports, "isPlainTable", { enumerable: true, get: function () { return legible_1.isPlainTable; } });
+var legible_2 = require("./legible");
+Object.defineProperty(exports, "encodeLegibleKeys", { enumerable: true, get: function () { return legible_2.encodeLegibleKeys; } });
+Object.defineProperty(exports, "encodeLegibleKeysDense", { enumerable: true, get: function () { return legible_2.encodeLegibleKeysDense; } });
+Object.defineProperty(exports, "instructionFor", { enumerable: true, get: function () { return legible_2.instructionFor; } });
+Object.defineProperty(exports, "formatPrompt", { enumerable: true, get: function () { return legible_2.formatPrompt; } });
+Object.defineProperty(exports, "isPlainTable", { enumerable: true, get: function () { return legible_2.isPlainTable; } });

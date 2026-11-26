@@ -2,6 +2,7 @@
  * JDogo Typed Format Encoder and Decoder for TypeScript / JavaScript.
  */
 
+import { encode as docEncode, decode as docDecode } from "./doc";
 import {
   escapeValue,
   unescapeValue,
@@ -25,7 +26,22 @@ export function inferType(val: unknown): string {
   return "string";
 }
 
+const DOC_MARKER = "!JDOGO/2 @doc\n";
+
+/**
+ * Typed JDogo, as the Java SDK writes it: the '!JDOGO/2 @doc' line, then the JDogo document (docEncode),
+ * which keeps every JSON type exactly. Java, Python and TypeScript read it.
+ */
 export function typedEncode(obj: unknown): string {
+  if (obj === null || obj === undefined) return "!JDOGO/2 @mode TYPED\nnull"; // as Java writes null
+  return DOC_MARKER + docEncode(obj);
+}
+
+/**
+ * The older typed layout ('@mode TYPED', '|'-separated rows). Kept for reference; it lost values such as
+ * strings containing '|' or ',' and empty objects, and Java does not read it.
+ */
+export function typedEncodeV1(obj: unknown): string {
   if (obj === null || obj === undefined) {
     return `${MAGIC_HEADER}\nnull`;
   }
@@ -101,6 +117,9 @@ export function typedDecode(
 
   if (new TextEncoder().encode(text).length > maxPayload) {
     throw new Error(`Payload size exceeds maximum allowed limit of ${maxPayload} bytes`);
+  }
+  for (const marker of [DOC_MARKER, "!JDOGO/2 @doc\r\n"]) {
+    if (text.startsWith(marker)) return docDecode(text.slice(marker.length), 64, maxCollection);
   }
 
   let s = text.trim();

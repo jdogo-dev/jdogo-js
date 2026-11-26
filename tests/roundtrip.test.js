@@ -33,7 +33,9 @@ assert.strictEqual(item.msg, "Hello | World\nNew Line");
 
 // 3. Typed roundtrip
 const typedStr = jdogo.stringify(testData, "typed");
-assert(typedStr.startsWith("!JDOGO/2 @mode TYPED"));
+assert(typedStr.startsWith("!JDOGO/2 @doc\n")); // the same envelope as the Java SDK
+// The older '@mode TYPED' layout is still read
+assert.deepStrictEqual(jdogo.parse("!JDOGO/2 @mode TYPED\n@fields id:int32,name:string\n1|Alice\n2|Bo"), [{ id: 1, name: "Alice" }, { id: 2, name: "Bo" }]);
 const decodedTyped = jdogo.parse(typedStr);
 assert.strictEqual(decodedTyped.length, 2);
 assert.strictEqual(decodedTyped[0].name, "Alice");

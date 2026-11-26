@@ -112,4 +112,28 @@ const repEnc = jdogo.docEncode(repeatData);
 assert(repEnc.includes("^"));
 assert.deepStrictEqual(jdogo.docDecode(repEnc), repeatData);
 
+// Repeat rule (same in all SDKs): booleans are always written out, because ",true" is one token
+// and ",^," is two or three; repeated decimals and multi-character strings still use '^'.
+const flagRows = [
+  { id: 1, a: true, b: false },
+  { id: 2, a: true, b: false },
+  { id: 3, a: false, b: true }
+];
+const flagEnc = jdogo.docEncode(flagRows);
+assert(!flagEnc.includes("^"), "booleans must not use the ditto mark: " + flagEnc);
+assert.deepStrictEqual(jdogo.docDecode(flagEnc), flagRows);
+const mixedRows = [
+  { city: "Paris", p: 3.5, m: 42 },
+  { city: "Paris", p: 3.5, m: 42 },
+  { city: "Oslo", p: 2.25, m: 9 }
+];
+const mixedEnc = jdogo.docEncode(mixedRows);
+assert.strictEqual(mixedEnc.split("\n")[2], "^,^,^", "repeated string, decimal and 2-digit integer use '^': " + mixedEnc);
+assert.deepStrictEqual(jdogo.docDecode(mixedEnc), mixedRows);
+
+// Minified JSON is valid JDogo: every JSON document decodes to the same value.
+for (const text of ['{"a":1,"b":[true,false,null],"c":{"d":"x, y"}}', '[{"id":1,"name":"Ana"},{"id":2,"name":"Bo"}]', "[]", "{}", '"plain string"', "[1.5,-0.25]"]) {
+  assert.deepStrictEqual(jdogo.docDecode(text), JSON.parse(text), text);
+}
+
 console.log("ALL JDogo 2.0 Document Codec TypeScript tests passed!");
