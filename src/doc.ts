@@ -155,11 +155,15 @@ function writeString(s: string, inWrap: boolean, top: boolean): string {
   return needsQuoteValue(s, inWrap, top) ? quote(s) : s;
 }
 
+// Characters that must be quoted in a key: the same set as Java's DocEscaper.UNSAFE_KEY. Header syntax uses
+// '=', '@', '?', '+', '^' and '$' as markers, so a key such as '$schema' has to be quoted.
+const UNSAFE_KEY_CHARS = new Set([",", "[", "]", "{", "}", "(", ")", '"', "\\", ";", "=", ":", "@", "?", "+", "^", "$"]);
+
 function writeKey(k: string): string {
   if (k.length === 0) return quote(k);
   for (let i = 0; i < k.length; i++) {
     const ch = k[i];
-    if (unsafeChar(ch, false) || ch === ":") return quote(k);
+    if (ch.charCodeAt(0) < 0x20 || UNSAFE_KEY_CHARS.has(ch)) return quote(k);
   }
   return k;
 }
@@ -181,7 +185,7 @@ function writeInline(v: unknown, inWrap: boolean, top: boolean): string {
   if (Array.isArray(v)) {
     let out = "[";
     for (let i = 0; i < v.length; i++) {
-      if (i > 0) out += ";";
+      if (i > 0) out += ","; // ',' as the Java reference codec writes it (decoders accept ',' and ';')
       out += writeInline(v[i], inWrap, false);
     }
     return out + "]";
@@ -210,23 +214,59 @@ function cellCount(fields: Field[]): number {
   return count;
 }
 
-function collectKeys(maps: Array<Record<string, unknown>>): string[] {
-  const seen = new Set<string>();
-  const order: string[] = [];
+/**
+ * One column order that keeps every row's own key order (as the Java codec does): a topological sort of
+ * "a comes before b" taken from each row, ties broken by first appearance. Null if rows disagree.
+ */
+function collectKeys(maps: Array<Record<string, unknown>>): string[] | null {
+  const firstSeen = new Map<string, number>();
+  const succ = new Map<string, Set<string>>();
+  const indeg = new Map<string, number>();
   for (const m of maps) {
+    let prev: string | null = null;
     for (const k of Object.keys(m)) {
-      if (!seen.has(k)) {
-        seen.add(k);
-        order.push(k);
+      if (!firstSeen.has(k)) {
+        firstSeen.set(k, firstSeen.size);
+        indeg.set(k, 0);
       }
+      if (prev !== null) {
+        let nxt = succ.get(prev);
+        if (!nxt) { nxt = new Set(); succ.set(prev, nxt); }
+        if (!nxt.has(k)) {
+          nxt.add(k);
+          indeg.set(k, (indeg.get(k) as number) + 1);
+        }
+      }
+      prev = k;
     }
   }
-  return order;
+  const ready = [...indeg.entries()].filter(([, d]) => d === 0).map(([k]) => k);
+  const order: string[] = [];
+  while (ready.length > 0) {
+    // Ties by first appearance; the ready list is small, so a linear scan is fine.
+    let best = 0;
+    for (let i = 1; i < ready.length; i++) {
+      if ((firstSeen.get(ready[i]) as number) < (firstSeen.get(ready[best]) as number)) best = i;
+    }
+    const k = ready.splice(best, 1)[0];
+    order.push(k);
+    for (const nx of succ.get(k) ?? []) {
+      const d = (indeg.get(nx) as number) - 1;
+      indeg.set(nx, d);
+      if (d === 0) ready.push(nx);
+    }
+  }
+  return order.length === firstSeen.size ? order : null;
+}
+
+/** ASCII digits written the way a number is written back: no leading zero (except "0" itself). */
+function isCanonicalUint(s: string): boolean {
+  return s.length <= 17 && /^(0|[1-9][0-9]*)$/.test(s); // at most 17 digits, like Java's canonicalInt
 }
 
 function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | null {
   const keys = collectKeys(maps);
-  if (keys.length === 0) return null;
+  if (keys === null || keys.length === 0) return null;
   const fields: Field[] = [];
 
   for (const k of keys) {
@@ -275,7 +315,8 @@ function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | n
           if (sub && cellCount(sub) > 0) {
             f.kind = ARR;
             f.sub = sub;
-            f.wrapped = hasNullItem;
+            // Items with one cell or less are wrapped as (..), or an empty object would vanish.
+            f.wrapped = hasNullItem || cellCount(sub) <= 1;
             o.sawNested = true;
             handled = true;
           }
@@ -289,7 +330,7 @@ function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | n
         const first = nonNull[0];
         if (
           (typeof first === "string" || typeof first === "number" || typeof first === "boolean") &&
-          nonNull.every(v => v === first)
+          nonNull.every(v => Object.is(v, first)) // Object.is keeps -0 apart from 0, as Java does
         ) {
           f.kind = CONST;
           f.constVal = first;
@@ -299,7 +340,10 @@ function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | n
       }
 
       // 2. DELTA (pure integers)
-      if (nonNull.length === maps.length && nonNull.every(isInteger)) {
+      // Values and their differences must fit a signed 64-bit integer, as the Java decoder reads them.
+      const LIMIT = 1n << 62n;
+      const fits = (n: unknown) => { const b = BigInt(n as number | bigint); return b < LIMIT && b > -LIMIT; };
+      if (nonNull.length === maps.length && nonNull.every(isInteger) && nonNull.every(fits)) {
         const nums = nonNull.map(n => BigInt(n as number | bigint));
         let mono = true;
         for (let i = 1; i < nums.length; i++) {
@@ -340,9 +384,14 @@ function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | n
               pfx = pfx.slice(0, -1);
             }
           }
+          // Never cut inside a number: 'ORD-100000'..'ORD-100010' share 'ORD-1000', but the
+          // suffixes '00'..'10' would lose their leading zero. Cut where the digits start.
+          while (pfx.length > 0 && pfx[pfx.length - 1] >= "0" && pfx[pfx.length - 1] <= "9") {
+            pfx = pfx.slice(0, -1);
+          }
           if (pfx.length >= 3) {
             const suffixes = strs.map(s => s.slice(pfx.length));
-            if (suffixes.every(s => /^\d+$/.test(s))) {
+            if (suffixes.every(isCanonicalUint)) {
               f.kind = PREFIX;
               f.prefix = pfx;
               f.delta = true;
@@ -449,7 +498,7 @@ function writeFields(
       if (started[0]) out += ",";
       started[0] = true;
       if (v !== ABSENT) {
-        if (!inWrap && f.kind === ANY && f.prevVal !== undefined && f.prevVal !== null && v === f.prevVal && isRepeatShorter(v)) {
+        if (!inWrap && f.kind === ANY && f.prevVal !== undefined && f.prevVal !== null && Object.is(v, f.prevVal) && isRepeatShorter(v)) {
           out += "^";
         } else {
           out += writeLeaf(f, v, inWrap);
@@ -461,14 +510,20 @@ function writeFields(
   return out;
 }
 
+/**
+ * Whether the ditto mark '^' is worth writing for a repeated value. Never for booleans: tokenizers
+ * merge ",true" into one token while ",^," splits into two or three. Integers from two digits;
+ * other numbers always, as in the Python and Java SDKs.
+ */
 function isRepeatShorter(v: unknown): boolean {
   if (typeof v === "string") {
     return v.length > 1 || needsQuoteValue(v, false, false);
   }
-  if (typeof v === "boolean") return true;
-  if (typeof v === "number" || typeof v === "bigint") {
-    const n = Number(v);
-    return n <= -10 || n >= 10;
+  if (typeof v === "boolean") return false;
+  if (typeof v === "bigint") return v <= -10n || v >= 10n;
+  if (typeof v === "number") {
+    if (!Number.isInteger(v)) return true;
+    return v <= -10 || v >= 10;
   }
   return false;
 }
@@ -504,7 +559,7 @@ function encodeTable(
   fields: Field[],
   maps: Array<Record<string, unknown>>,
   keys: string[] | null
-): string {
+): string | null {
   for (const f of fields) { f.prev = undefined; f.prevVal = undefined; }
   let out = prefix + writeHeaderSpecs(fields);
   for (let i = 0; i < maps.length; i++) {
@@ -514,12 +569,18 @@ function encodeTable(
       out += writeRawString(keys[i], false);
       started[0] = true;
     }
-    out += writeFields(fields, maps[i], started, false);
+    const row = writeFields(fields, maps[i], started, false);
+    if (keys === null && row.length === 0) return null; // a blank row would be ambiguous, as in Java
+    out += row;
   }
   return out;
 }
 
-function encodeMatrix(coll: unknown[][]): string {
+function encodeMatrix(coll: unknown[][]): string | null {
+  // As in Java: every row non-empty and scalar only, or the matrix form would lose data.
+  for (const row of coll) {
+    if (row.length === 0 || row.some((x) => Array.isArray(x) || (x !== null && typeof x === "object"))) return null;
+  }
   let out = "@[]";
   for (const row of coll) {
     out += "\n";
@@ -596,6 +657,7 @@ class Cursor {
     return this.s[this.p];
   }
   expect(c: string): void {
+    if (c === "\n" && this.s.startsWith("\r\n", this.p)) this.p++; // Windows line endings, as Java accepts them
     if (this.eof() || this.s[this.p] !== c) {
       throw this.err(`expected '${c}'`);
     }
@@ -647,14 +709,14 @@ function parseQuoted(c: Cursor): string {
           out += "\t";
           break;
         case "u": {
-          if (c.p + 4 > c.s.length) throw c.err("invalid unicode escape");
           const hex = c.s.slice(c.p, c.p + 4);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw c.err("invalid unicode escape");
           c.p += 4;
           out += String.fromCharCode(parseInt(hex, 16));
           break;
         }
         default:
-          out += esc;
+          throw c.err(`invalid escape \\${esc}`); // as Java and Python: only JSON escapes are allowed
       }
     } else {
       out += ch;
@@ -722,9 +784,11 @@ function parseValue(c: Cursor, inWrap: boolean): unknown {
     while (!c.eof() && c.peek() !== "]") {
       if (list.length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
       const v = parseValue(c, inWrap);
-      list.push(v === ABSENT ? null : v);
+      if (v === ABSENT) throw c.err("empty array element"); // as Java: never invent a null
+      list.push(v);
       if (!c.eof() && (c.peek() === ";" || c.peek() === ",")) {
         c.p++;
+        if (!c.eof() && c.peek() === "]") throw c.err("empty array element"); // trailing comma, as Java rejects it
         continue;
       }
       break;
@@ -740,12 +804,18 @@ function parseValue(c: Cursor, inWrap: boolean): unknown {
     while (!c.eof() && c.peek() !== "}") {
       let key: string;
       if (c.peek() === '"') key = parseQuoted(c);
-      else key = parseToken(c, false);
+      else {
+        const start = c.p; // as Java: an unquoted key runs to the ':'
+        while (!c.eof() && c.peek() !== ":") c.p++;
+        key = c.s.slice(start, c.p);
+      }
       c.expect(":");
       const v = parseValue(c, inWrap);
-      obj[key] = v === ABSENT ? null : v;
+      if (v === ABSENT) throw c.err("empty object value"); // as Java: never invent a null
+      obj[key] = v;
       if (!c.eof() && c.peek() === ",") {
         c.p++;
+        if (!c.eof() && c.peek() === "}") throw c.err("trailing comma in object"); // as Java
         continue;
       }
       break;
@@ -765,9 +835,16 @@ function parseValue(c: Cursor, inWrap: boolean): unknown {
       const num = Number(tok);
       return Number.isSafeInteger(num) ? num : BigInt(tok);
     }
-    return Number(tok);
+    return finiteNumber(tok, c);
   }
   return tok;
+}
+
+/** A number too large for a 64-bit float (1e400) is an error, not Infinity, which is not a JSON value. */
+function finiteNumber(tok: string, c: Cursor): number {
+  const f = Number(tok);
+  if (!Number.isFinite(f)) throw c.err(`number out of range: ${tok.slice(0, 40)}`);
+  return f;
 }
 
 function parseSpecs(c: Cursor): Field[] {
@@ -793,6 +870,7 @@ function parseSpec(c: Cursor): Field {
     const start = c.p;
     while (!c.eof() && "{[?=@+^$,}\n\r".indexOf(c.peek()) < 0) c.p++;
     name = c.s.slice(start, c.p);
+    if (name.length === 0) throw c.err("expected a field name"); // as Java; an empty name must be written as ""
   }
 
   const f: Field = { name, kind: ANY };
@@ -842,7 +920,8 @@ function parseSpec(c: Cursor): Field {
       f.kind = DICT;
       f.dict = [];
       while (true) {
-        f.dict.push(c.peek() === '"' ? parseQuoted(c) : parseToken(c, false));
+        // Read like Java's readRaw: up to , ] } ; or the line end; ':' and brackets are text.
+        f.dict.push(c.peek() === '"' ? parseQuoted(c) : parseValueToken(c, false));
         if (!c.eof() && c.peek() === ";") {
           c.p++;
           continue;
@@ -896,29 +975,29 @@ function parseFields(
       target[f.name] = f.constVal;
       continue;
     }
-    if (started[0]) {
-      if (!c.eof() && c.peek() === ",") c.p++;
+    if (f.kind === OBJ && !f.wrapped) {
+      // An unwrapped object writes no separator of its own: its fields are cells of this row.
+      // (Consuming a ',' here as well swallowed one empty cell and shifted every later value.)
+      const sub: Record<string, unknown> = {};
+      parseFields(c, f.sub || [], sub, started, inWrap);
+      target[f.name] = sub;
+      continue;
     }
+    if (started[0]) c.expect(","); // as Java: every cell after the first needs its ',', so a cut-off row is an error
     started[0] = true;
 
     if (f.kind === OBJ) {
-      if (!f.wrapped) {
+      if (c.eof() || c.peek() === "," || c.peek() === "\n" || c.peek() === "\r") {
+        // absent
+      } else if (c.peek() === "~") {
+        c.p++;
+        target[f.name] = null;
+      } else if (c.peek() === "(") {
+        c.p++;
         const sub: Record<string, unknown> = {};
-        parseFields(c, f.sub || [], sub, started, inWrap);
+        parseFields(c, f.sub || [], sub, [false], true);
+        c.expect(")");
         target[f.name] = sub;
-      } else {
-        if (c.eof() || c.peek() === "," || c.peek() === "\n" || c.peek() === "\r") {
-          // absent
-        } else if (c.peek() === "~") {
-          c.p++;
-          target[f.name] = null;
-        } else if (c.peek() === "(") {
-          c.p++;
-          const sub: Record<string, unknown> = {};
-          parseFields(c, f.sub || [], sub, [false], true);
-          c.expect(")");
-          target[f.name] = sub;
-        }
       }
     } else if (f.kind === ARR) {
       if (c.eof() || c.peek() === "," || c.peek() === "\n" || c.peek() === "\r") {
@@ -929,38 +1008,48 @@ function parseFields(
       } else if (c.peek() === "[") {
         c.p++;
         const list: unknown[] = [];
-        while (!c.eof() && c.peek() !== "]") {
-          if (list.length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
-          if (f.wrapped) {
-            if (c.peek() === "~") {
-              c.p++;
-              list.push(null);
-            } else if (c.peek() === "(") {
-              c.p++;
+        // As Java: '[]' is empty; otherwise every item up to ']' is read, one per ';'. A wrapped item is
+        // '(...)' or '~' (anything else is an error, not skipped); an unwrapped item may be empty.
+        if (!c.eof() && c.peek() === "]") {
+          c.p++;
+        } else {
+          while (true) {
+            if (list.length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
+            if (f.wrapped) {
+              if (!c.eof() && c.peek() === "~") {
+                c.p++;
+                list.push(null);
+              } else {
+                c.expect("(");
+                const sub: Record<string, unknown> = {};
+                parseFields(c, f.sub || [], sub, [false], true);
+                c.expect(")");
+                list.push(sub);
+              }
+            } else {
               const sub: Record<string, unknown> = {};
-              parseFields(c, f.sub || [], sub, [false], true);
-              c.expect(")");
+              parseFields(c, f.sub || [], sub, [false], inWrap);
               list.push(sub);
             }
-          } else {
-            const sub: Record<string, unknown> = {};
-            parseFields(c, f.sub || [], sub, [false], inWrap);
-            list.push(sub);
+            if (!c.eof() && c.peek() === ";") {
+              c.p++;
+              continue;
+            }
+            c.expect("]");
+            break;
           }
-          if (!c.eof() && c.peek() === ";") {
-            c.p++;
-            continue;
-          }
-          break;
         }
-        c.expect("]");
         target[f.name] = list;
       }
     } else {
-      if (c.eof() || c.peek() === "," || c.peek() === "\n" || c.peek() === "\r") {
+      // An empty cell (field absent) ends at ',' or the line, or at ';' / ']' inside a list item
+      // and ')' inside a wrap.
+      const ch = c.eof() ? "" : c.peek();
+      if (c.eof() || ch === "," || ch === "\n" || ch === "\r" || ch === ";" || ch === "]" || (inWrap && ch === ")")) {
         // absent
       } else {
-        target[f.name] = parseLeaf(c, f, inWrap);
+        const v = parseLeaf(c, f, inWrap);
+        if (v !== ABSENT) target[f.name] = v;
       }
     }
   }
@@ -969,8 +1058,9 @@ function parseFields(
 function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
   if (f.kind === DICT) {
     const idxTok = parseToken(c, inWrap);
-    const idx = parseInt(idxTok, 10);
-    return f.dict?.[idx] ?? idxTok;
+    // As Java: an index outside the dictionary is an error, not a value.
+    if (!/^[0-9]+$/.test(idxTok) || Number(idxTok) >= (f.dict?.length ?? 0)) throw c.err(`dictionary index out of range: ${idxTok}`);
+    return (f.dict as string[])[Number(idxTok)];
   }
   if (f.kind === PREFIX) {
     if (!c.eof() && c.peek() === "~") {
@@ -979,9 +1069,9 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
     }
     if (f.delta) {
       const diffTok = parseToken(c, inWrap);
-      const diff = BigInt(diffTok);
+      const diff = deltaInt(diffTok, c);
       const prev = f.prev !== undefined ? BigInt(f.prev) : 0n;
-      const cur = f.prev === undefined ? diff : prev + diff;
+      const cur = addDelta(f.prev === undefined ? undefined : prev, diff, c);
       f.prev = cur;
       return (f.prefix || "") + cur.toString() + (f.suffix || "");
     }
@@ -990,9 +1080,9 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
   }
   if (f.kind === DELTA) {
     const diffTok = parseToken(c, inWrap);
-    const diff = BigInt(diffTok);
+    const diff = deltaInt(diffTok, c);
     const prev = f.prev !== undefined ? BigInt(f.prev) : 0n;
-    const cur = f.prev === undefined ? diff : prev + diff;
+    const cur = addDelta(f.prev === undefined ? undefined : prev, diff, c);
     f.prev = cur;
     const num = Number(cur);
     return Number.isSafeInteger(num) ? num : cur;
@@ -1008,6 +1098,23 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
   const v = parseValue(c, inWrap);
   if (v !== ABSENT) f.prevVal = v;
   return v;
+}
+
+/**
+ * A difference cell: an optional '-' and ASCII digits, as Java reads it. BigInt() also takes '+50', ' 50' and
+ * '0x10', which no writer produces.
+ */
+/** The running value of a difference column; as Java, outside 64 bits is an error. */
+function addDelta(prev: bigint | undefined, diff: bigint, c: Cursor): bigint {
+  const cur = prev === undefined ? diff : prev + diff;
+  const lo = -(2n ** 63n), hi = 2n ** 63n - 1n;
+  if (diff < lo || diff > hi || cur < lo || cur > hi) throw c.err("integer out of range");
+  return cur;
+}
+
+function deltaInt(tok: string, c: Cursor): bigint {
+  if (!/^-?[0-9]+$/.test(tok)) throw c.err(`expected integer, got ${JSON.stringify(tok.slice(0, 40))}`);
+  return BigInt(tok);
 }
 
 const HYBRID_NUMBER_RE = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/;
@@ -1033,7 +1140,7 @@ function readHybridScalar(c: Cursor, denseCell: boolean): unknown {
       const num = Number(tok);
       return Number.isSafeInteger(num) ? num : BigInt(tok);
     }
-    return Number(tok);
+    return finiteNumber(tok, c);
   }
   return tok;
 }
@@ -1073,7 +1180,20 @@ function decodeHybrid(c: Cursor): Array<Record<string, unknown>> {
   return rows;
 }
 
+/**
+ * Decode a JDogo document. Limits match the other SDKs and the spec (depth 64, 100,000 items).
+ * Bad input always throws a plain Error, even when a caller raises maxDepth past the JavaScript stack.
+ */
 export function decode(text: string, maxDepth: number = 64, maxCollection: number = 100_000): unknown {
+  try {
+    return decodeDocument(text, maxDepth, maxCollection);
+  } catch (e) {
+    if (e instanceof RangeError) throw new Error("Invalid JDogo document: nesting is too deep for this JavaScript stack");
+    throw e;
+  }
+}
+
+function decodeDocument(text: string, maxDepth: number, maxCollection: number): unknown {
   let end = text.length;
   while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
   const s = end === text.length ? text : text.slice(0, end);
@@ -1140,9 +1260,10 @@ export function decode(text: string, maxDepth: number = 64, maxCollection: numbe
       c.expect("\n");
       const obj: Record<string, unknown> = {};
       parseFields(c, fields, obj, [false], false);
+      if (!c.eof()) throw c.err("unexpected trailing data"); // as Java: nothing may follow the one row
       return obj;
     }
-    return {};
+    throw c.err("a single-object document ('@=') needs its row"); // as Java; '{}' is written inline
   }
 
   // mode 2: keyed
@@ -1150,7 +1271,7 @@ export function decode(text: string, maxDepth: number = 64, maxCollection: numbe
   while (!c.eof()) {
     c.expect("\n");
     if (Object.keys(map).length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
-    const key = c.peek() === '"' ? parseQuoted(c) : parseToken(c, false);
+    const key = c.peek() === '"' ? parseQuoted(c) : parseValueToken(c, false); // like Java readRaw: ':' is text
     const row: Record<string, unknown> = {};
     parseFields(c, fields, row, [true], false);
     map[key] = row;
@@ -1259,18 +1380,126 @@ export function* iterDecode(text: string, maxDepth: number = 64): Generator<unkn
       c.expect("\n");
       const obj: Record<string, unknown> = {};
       parseFields(c, fields, obj, [false], false);
+      if (!c.eof()) throw c.err("unexpected trailing data"); // as Java: nothing may follow the one row
       yield obj;
+      return;
     }
-    return;
+    throw c.err("a single-object document ('@=') needs its row");
   }
 
   // mode 2: keyed
   while (!c.eof()) {
     c.expect("\n");
-    const key = c.peek() === '"' ? parseQuoted(c) : parseToken(c, false);
+    const key = c.peek() === '"' ? parseQuoted(c) : parseValueToken(c, false); // like Java readRaw: ':' is text
     const row: Record<string, unknown> = {};
     parseFields(c, fields, row, [true], false);
     yield [key, row];
   }
 }
 
+
+/**
+ * Reads a JDogo table ('@' header) from text that arrives in pieces, such as a model's streamed answer or
+ * a network response. Call feed() with each piece: it returns the rows completed so far. Call end() once
+ * at the end. Rows are read with the same rules as decode(), so decode(wholeText) gives the same rows.
+ */
+export class DocStreamReader {
+  private buffer = "";
+  private fields: Field[] | null = null;
+  private count = 0;
+
+  constructor(private maxDepth: number = 64, private maxCollection: number = 100_000) {}
+
+  feed(chunk: string): Record<string, unknown>[] {
+    this.buffer += chunk;
+    const rows: Record<string, unknown>[] = [];
+    let nl: number;
+    while ((nl = this.buffer.indexOf("\n")) !== -1) {
+      const line = this.buffer.slice(0, nl);
+      this.buffer = this.buffer.slice(nl + 1);
+      const row = this.line(line);
+      if (row) rows.push(row);
+    }
+    return rows;
+  }
+
+  end(): Record<string, unknown>[] {
+    const rest = this.buffer;
+    this.buffer = "";
+    const row = this.line(rest);
+    if (!row && !this.fields) throw new Error("Invalid JDogo document: no '@' table header");
+    return row ? [row] : [];
+  }
+
+  static async *decodeStream(source: AsyncIterable<string>, maxDepth = 64, maxCollection = 100_000): AsyncGenerator<Record<string, unknown>> {
+    const reader = new DocStreamReader(maxDepth, maxCollection);
+    for await (const chunk of source) yield* reader.feed(chunk);
+    yield* reader.end();
+  }
+
+  private line(raw: string): Record<string, unknown> | null {
+    // Only the line ending is removed: spaces at either end are part of keys and values.
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (!line) return null; // encoders never write a blank row, so this is padding
+    if (!this.fields) {
+      if (line[0] !== "@") throw new Error(`Invalid JDogo header: ${line.slice(0, 80)}`);
+      if (/^@(=|\{\}|\[\]|:)/.test(line)) {
+        throw new Error("DocStreamReader reads tables ('@' headers) only; use decode() for this document");
+      }
+      const c = new Cursor(line, this.maxDepth, this.maxCollection);
+      c.p = 1;
+      const fields = parseSpecs(c);
+      if (!c.eof()) throw c.err("unexpected text after the header");
+      for (const f of fields) { f.prev = undefined; f.prevVal = undefined; }
+      this.fields = fields;
+      return null;
+    }
+    if (++this.count > this.maxCollection) throw new Error("Maximum collection size exceeded");
+    const c = new Cursor(line, this.maxDepth, this.maxCollection);
+    const row: Record<string, unknown> = {};
+    parseFields(c, this.fields, row, [false], false);
+    if (!c.eof()) throw c.err("unexpected trailing data in row");
+    return row;
+  }
+}
+
+/**
+ * Writes a JDogo table one row at a time. Each call returns the text to send (the header comes with the
+ * first row). Cells use the same rules as encode(), so every JDogo reader reads the rows back exactly.
+ */
+export class DocStreamWriter {
+  private names: string[] | null = null;
+  private prev: unknown[] = [];
+  rowCount = 0;
+
+  header(names: string[]): string {
+    if (this.names) throw new Error("Header has already been written");
+    if (names.length === 0) throw new Error("a table needs at least one column");
+    if (new Set(names).size !== names.length) throw new Error("column names must be unique");
+    this.names = [...names];
+    this.prev = names.map(() => NO_VALUE);
+    return "@" + names.map(writeKey).join(",");
+  }
+
+  row(row: Record<string, unknown>): string {
+    let out = "";
+    if (!this.names) out = this.header(Object.keys(row));
+    const names = this.names as string[];
+    const extra = Object.keys(row).filter((k) => !names.includes(k));
+    if (extra.length) throw new Error(`row has keys that are not columns: ${extra.slice(0, 5).join(", ")}`);
+    const cells = names.map((name, i) => {
+      if (!Object.prototype.hasOwnProperty.call(row, name) || row[name] === undefined) return ""; // absent
+      const v = row[name];
+      const p = this.prev[i];
+      if (p !== NO_VALUE && v !== null && Object.is(v, p) && isRepeatShorter(v)) return "^";
+      this.prev[i] = v;
+      return writeInline(v, false, false);
+    });
+    const line = cells.join(",");
+    if (!line) throw new Error("a row with none of the columns cannot be written in a one-column table");
+    this.rowCount++;
+    return out + "\n" + line;
+  }
+}
+
+const NO_VALUE = Symbol("no value yet");

@@ -1,6 +1,7 @@
 "use strict";
 /**
- * Streaming JDogo Decoder for LLM chunk streams and reactive network protocols.
+ * Streaming decoder for the older 1.x compact format ('|'-separated rows).
+ * For the JDogo document format (docEncode / DocStreamWriter output) use DocStreamReader.
  * Compatible with Vercel AI SDK, Node.js Readable streams, and Fetch ReadableStream.
  */
 Object.defineProperty(exports, "__esModule", { value: true });

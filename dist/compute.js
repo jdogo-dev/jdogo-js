@@ -6,7 +6,7 @@
  * Zero execution of model text (no eval/Function).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.Parser = exports.Query = exports.IsNotNull = exports.IsNull = exports.In = exports.Compare = exports.Not = exports.And = exports.Or = exports.GroupBy = exports.Agg = exports.EvalError = exports.ParseError = exports.COMPUTE_ROUTING_INSTRUCTION = exports.COMPUTE_INSTRUCTION = void 0;
+exports.Parser = exports.Query = exports.IsNotNull = exports.IsNull = exports.In = exports.Compare = exports.Not = exports.And = exports.Or = exports.Ratio = exports.GroupBy = exports.Agg = exports.EvalError = exports.ParseError = exports.COMPUTE_ROUTING_INSTRUCTION = exports.COMPUTE_INSTRUCTION = void 0;
 exports.isNeedRows = isNeedRows;
 exports.tokenize = tokenize;
 exports.parseExpression = parseExpression;
@@ -63,15 +63,33 @@ class Agg {
     }
 }
 exports.Agg = Agg;
+/**
+ * Group rows by a key and score each group with count / sum / avg.
+ * limit undefined or 1: the single best group (a tie is an error); limit N > 1: the N best groups, best first
+ * (a tie at the cut is an error); rankAll: every group, best first; having: groups whose score passes.
+ */
 class GroupBy {
-    constructor(groupPath, agg, order = "top") {
+    constructor(groupPath, agg, order = "top", limit, rankAll = false, having) {
         this.groupPath = groupPath;
         this.agg = agg;
+        this.limit = limit;
+        this.rankAll = rankAll;
+        this.having = having;
         this.name = "group_by";
         this.order = order.toLowerCase() === "bottom" ? "bottom" : "top";
     }
 }
 exports.GroupBy = GroupBy;
+/** ratio(A, B) = A / B; percent(A) = 100 * A / count; percent(A, B) = 100 * A / B. */
+class Ratio {
+    constructor(num, den, percent) {
+        this.num = num;
+        this.den = den;
+        this.percent = percent;
+        this.name = percent ? "percent" : "ratio";
+    }
+}
+exports.Ratio = Ratio;
 class Or {
     constructor(left, right) {
         this.left = left;
@@ -231,7 +249,7 @@ function tokenize(s) {
             if (isNaN(num)) {
                 raiseParse(`Invalid number literal '${numStr}' at pos ${start}`);
             }
-            tokens.push({ type: "NUMBER", value: num, pos: start });
+            tokens.push({ type: "NUMBER", value: num, pos: start, isFloat: numStr.includes(".") });
         }
         else if (/[a-zA-Z_]/.test(c)) {
             const start = i;
@@ -269,8 +287,54 @@ class Parser {
     current() {
         return this.tokens[this.pos];
     }
-    peekType() {
-        return this.tokens[this.pos].type;
+    peekType(offset = 0) {
+        return this.tokens[Math.min(this.pos + offset, this.tokens.length - 1)].type;
+    }
+    isWord(tok, word) {
+        return tok.type === "IDENT" && String(tok.value).toLowerCase() === word;
+    }
+    /** ratio(A, B) / percent(A[, B]): A and B are aggregates with their own optional 'where'. */
+    parseRatio() {
+        const percent = String(this.consume().value).toLowerCase() === "percent";
+        this.consume("LPAREN");
+        const num = this.parseSimpleQuery();
+        let den;
+        if (this.peekType() === "COMMA") {
+            this.consume("COMMA");
+            den = this.parseSimpleQuery();
+        }
+        else if (!percent) {
+            raiseParse("ratio needs two aggregates: ratio(A, B)");
+        }
+        this.consume("RPAREN");
+        if (this.peekType() !== "EOF") {
+            const t = this.current();
+            raiseParse(`Unexpected token ${t.type} after ${percent ? "percent" : "ratio"}(...) at pos ${t.pos}`);
+        }
+        return new Query(new Ratio(num, den, percent));
+    }
+    parseSimpleQuery() {
+        const agg = this.parseAgg();
+        let cond;
+        if (this.peekType() === "WHERE") {
+            this.consume("WHERE");
+            cond = this.parseCond();
+        }
+        return new Query(agg, cond);
+    }
+    parseHaving() {
+        if (!this.isWord(this.current(), "having"))
+            return undefined;
+        this.consume();
+        const op = this.current();
+        if (op.type !== "OP")
+            raiseParse(`having needs a comparison such as '> 10' at pos ${op.pos}`);
+        this.consume();
+        const num = this.current();
+        if (num.type !== "NUMBER")
+            raiseParse(`having compares the group score with a number, at pos ${num.pos}`);
+        this.consume();
+        return [op.value, num.value];
     }
     consume(expected) {
         const tok = this.current();
@@ -327,18 +391,30 @@ class Parser {
         raiseParse(`Expected value literal but got ${tok.type} at pos ${tok.pos}`);
     }
     parseQuery() {
-        const tok = this.current();
+        let tok = this.current();
+        // 'ratio', 'percent' and 'rank' are not reserved: they only start a query in these positions.
+        if ((this.isWord(tok, "ratio") || this.isWord(tok, "percent")) && this.peekType(1) === "LPAREN") {
+            return this.parseRatio();
+        }
+        let rankAll = false;
+        if (this.isWord(tok, "rank") && this.peekType(1) === "GROUP") {
+            this.consume();
+            rankAll = true;
+            tok = this.current();
+        }
         let order = "top";
         let hasOrder = false;
-        if (tok.type === "TOP" || tok.type === "BOTTOM") {
+        let limit;
+        if ((tok.type === "TOP" || tok.type === "BOTTOM") && !rankAll) {
             const orderTok = this.consume();
             order = orderTok.value.toLowerCase();
             hasOrder = true;
             if (this.peekType() === "NUMBER") {
                 const numTok = this.consume();
-                if (numTok.value !== 1) {
-                    raiseParse(`group by only supports top/bottom 1; got ${numTok.value}`);
+                if (!Number.isInteger(numTok.value) || numTok.value < 1 || numTok.isFloat) {
+                    raiseParse(`${order} needs a whole number of groups, got ${numTok.value}`);
                 }
+                limit = numTok.value;
             }
         }
         const t = this.current();
@@ -353,11 +429,14 @@ class Parser {
             if (!["count", "sum", "avg"].includes(subAgg.name)) {
                 raiseParse(`group by only supports count, sum, avg; got ${subAgg.name}`);
             }
+            let having = this.parseHaving();
             if (this.peekType() === "WHERE") {
                 this.consume("WHERE");
                 cond = this.parseCond();
             }
-            agg = new GroupBy(groupPath, subAgg, order);
+            if (!having)
+                having = this.parseHaving();
+            agg = new GroupBy(groupPath, subAgg, order, limit, rankAll, having);
         }
         else {
             agg = this.parseAgg();
@@ -380,15 +459,18 @@ class Parser {
                 if (!["count", "sum", "avg"].includes(subAgg.name)) {
                     raiseParse(`group by only supports count, sum, avg; got ${subAgg.name}`);
                 }
+                let having = this.parseHaving();
                 if (this.peekType() === "WHERE") {
                     this.consume("WHERE");
                     const c2 = this.parseCond();
                     cond = cond ? new And(cond, c2) : c2;
                 }
-                agg = new GroupBy(groupPath, subAgg, order);
+                if (!having)
+                    having = this.parseHaving();
+                agg = new GroupBy(groupPath, subAgg, order, limit, rankAll, having);
             }
-            else if (hasOrder) {
-                raiseParse(`${order} only supported with group by`);
+            else if (hasOrder || rankAll) {
+                raiseParse(`${rankAll ? "rank" : order} only supported with group by`);
             }
         }
         if (this.peekType() !== "EOF") {
@@ -448,6 +530,14 @@ class Parser {
                 }
             }
             return new Agg("count");
+        }
+        if (this.isWord(tok, "median") && this.peekType(1) === "LPAREN") {
+            // 'median' is not a reserved word: it is an aggregate only when followed by '('.
+            this.consume();
+            this.consume("LPAREN");
+            const path = this.parsePath();
+            this.consume("RPAREN");
+            return new Agg("median", path);
         }
         if (["SUM", "AVG", "MIN", "MAX"].includes(tok.type)) {
             const name = this.consume().value.toLowerCase();
@@ -548,7 +638,9 @@ function isGroupByQuery(expr) {
     }
     try {
         const q = parseExpression(expr);
-        return q.agg instanceof GroupBy;
+        // Group-by and the other forms not yet validated live (ranked or filtered groups, ratio, percent, median):
+        // ask() rejects these unless allowGroupBy is set.
+        return q.agg instanceof GroupBy || q.agg instanceof Ratio || q.agg.name === "median";
     }
     catch {
         return false;
@@ -821,13 +913,43 @@ function runCompute(expr, data) {
         }
         return { ok: false, value: null, error: `Parse error: ${msg}` };
     }
+    return evaluateQuery(query, data);
+}
+function evaluateRatio(r, data) {
+    const num = evaluateQuery(r.num, data);
+    if (!num.ok)
+        return num;
+    let denValue = data.length;
+    if (r.den) {
+        const den = evaluateQuery(r.den, data);
+        if (!den.ok)
+            return den;
+        denValue = den.value;
+    }
+    for (const v of [num.value, denValue]) {
+        if (typeof v !== "number")
+            return { ok: false, value: null, error: `${r.name} needs numeric parts, got ${JSON.stringify(v)}` };
+    }
+    if (denValue === 0)
+        return { ok: false, value: null, error: `${r.name}: the denominator is 0` };
+    const value = num.value / denValue;
+    return { ok: true, value: r.percent ? value * 100 : value, error: null };
+}
+function evaluateQuery(query, data) {
+    if (query.agg instanceof Ratio)
+        return evaluateRatio(query.agg, data);
     try {
         const aggName = query.agg.name;
         if (data.length === 0) {
             if (aggName === "count" || aggName === "count_distinct" || aggName === "sum")
                 return { ok: true, value: 0, error: null };
-            if (["avg", "min", "max", "group_by"].includes(aggName))
+            if (["avg", "min", "max", "median"].includes(aggName))
                 return { ok: true, value: null, error: null };
+            if (query.agg instanceof GroupBy) {
+                const g = query.agg;
+                const many = g.rankAll || g.having !== undefined || (g.limit ?? 1) > 1;
+                return { ok: true, value: many ? [] : null, error: null };
+            }
         }
         const pathsToValidate = [];
         if (query.agg instanceof GroupBy) {
@@ -927,6 +1049,25 @@ function runCompute(expr, data) {
                     groupScores.push({ score, idx: currIdx, key: gKey });
                 }
             }
+            const g = query.agg;
+            if (g.having) {
+                const [op, bound] = g.having;
+                return { ok: true, value: groupScores.filter((x) => compareValues(x.score, op, bound)).map((x) => x.key), error: null };
+            }
+            if (g.rankAll) {
+                const ordered = [...groupScores].sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+                return { ok: true, value: ordered.map((x) => x.key), error: null };
+            }
+            if (g.limit !== undefined && g.limit > 1) {
+                const sign = g.order === "top" ? -1 : 1;
+                const ordered = [...groupScores].sort((a, b) => (sign * a.score - sign * b.score) || (a.idx - b.idx));
+                if (ordered.length > g.limit && Math.abs(ordered[g.limit - 1].score - ordered[g.limit].score) < 1e-9) {
+                    const cut = ordered[g.limit - 1].score;
+                    const tied = ordered.filter((x) => Math.abs(x.score - cut) < 1e-9).map((x) => String(x.key));
+                    return { ok: false, value: null, error: `Tie at position ${g.limit} between groups: ${tied.join(", ")}` };
+                }
+                return { ok: true, value: ordered.slice(0, g.limit).map((x) => x.key), error: null };
+            }
             if (groupScores.length === 0) {
                 return { ok: true, value: null, error: null };
             }
@@ -980,6 +1121,13 @@ function runCompute(expr, data) {
             if (values.length === 0)
                 return { ok: true, value: null, error: null };
             return { ok: true, value: Math.max(...values), error: null };
+        }
+        if (aggName === "median") {
+            if (values.length === 0)
+                return { ok: true, value: null, error: null };
+            const ordered = [...values].sort((a, b) => a - b);
+            const mid = Math.floor(ordered.length / 2);
+            return { ok: true, value: ordered.length % 2 ? ordered[mid] : (ordered[mid - 1] + ordered[mid]) / 2, error: null };
         }
         return { ok: false, value: null, error: `Unknown aggregate ${aggName}` };
     }

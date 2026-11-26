@@ -18,18 +18,34 @@ export interface ComputeResult {
     value: any;
     error: string | null;
 }
-export type AggName = "count" | "count_distinct" | "sum" | "avg" | "min" | "max";
+export type AggName = "count" | "count_distinct" | "sum" | "avg" | "min" | "max" | "median";
 export declare class Agg {
     name: AggName;
     path?: string[] | undefined;
     constructor(name: AggName, path?: string[] | undefined);
 }
+/**
+ * Group rows by a key and score each group with count / sum / avg.
+ * limit undefined or 1: the single best group (a tie is an error); limit N > 1: the N best groups, best first
+ * (a tie at the cut is an error); rankAll: every group, best first; having: groups whose score passes.
+ */
 export declare class GroupBy {
     groupPath: string[];
     agg: Agg;
+    limit?: number | undefined;
+    rankAll: boolean;
+    having?: [string, number] | undefined;
     name: string;
     order: "top" | "bottom";
-    constructor(groupPath: string[], agg: Agg, order?: string);
+    constructor(groupPath: string[], agg: Agg, order?: string, limit?: number | undefined, rankAll?: boolean, having?: [string, number] | undefined);
+}
+/** ratio(A, B) = A / B; percent(A) = 100 * A / count; percent(A, B) = 100 * A / B. */
+export declare class Ratio {
+    num: Query;
+    den: Query | undefined;
+    percent: boolean;
+    name: "ratio" | "percent";
+    constructor(num: Query, den: Query | undefined, percent: boolean);
 }
 export type Cond = Or | And | Not | Compare | In | IsNull | IsNotNull;
 export declare class Or {
@@ -66,14 +82,16 @@ export declare class IsNotNull {
     constructor(path: string[]);
 }
 export declare class Query {
-    agg: Agg | GroupBy;
+    agg: Agg | GroupBy | Ratio;
     cond?: Cond | undefined;
-    constructor(agg: Agg | GroupBy, cond?: Cond | undefined);
+    constructor(agg: Agg | GroupBy | Ratio, cond?: Cond | undefined);
 }
 export interface Token {
     type: string;
     value: any;
     pos: number;
+    /** NUMBER tokens written with a '.', so "2.0" is not a whole number of groups (as in Python and Java). */
+    isFloat?: boolean;
 }
 export declare function tokenize(s: string): Token[];
 export declare class Parser {
@@ -83,6 +101,11 @@ export declare class Parser {
     constructor(tokens: Token[]);
     private current;
     private peekType;
+    private isWord;
+    /** ratio(A, B) / percent(A[, B]): A and B are aggregates with their own optional 'where'. */
+    private parseRatio;
+    private parseSimpleQuery;
+    private parseHaving;
     private consume;
     private consumeIdent;
     parsePath(): string[];
