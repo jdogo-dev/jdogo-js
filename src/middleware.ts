@@ -5,6 +5,7 @@
 
 import { compactEncode, compactDecode } from "./compact";
 import { typedEncode, typedDecode } from "./typed";
+import { encode as docEncode, decode as docDecode } from "./doc";
 
 export const APPLICATION_JDOGO = "application/jdogo";
 export const APPLICATION_JDOGO_COMPACT = "application/jdogo+compact";
@@ -24,11 +25,18 @@ export function parseJDogoBody(text: string, mediaType?: string): unknown {
   if ((mediaType && mediaType.includes("typed")) || text.trim().startsWith("!JDOGO/2")) {
     return typedDecode(text);
   }
-  return compactDecode(text);
+  // 2.x document first (it also reads plain JSON); the 1.x format is a fallback for old clients
+  try {
+    return docDecode(text);
+  } catch {
+    return compactDecode(text);
+  }
 }
 
-export function formatJDogoBody(data: unknown, mode: "compact" | "typed" = "compact"): string {
-  return mode === "typed" ? typedEncode(data) : compactEncode(data);
+export function formatJDogoBody(data: unknown, mode: "compact" | "typed" | "v1" = "compact"): string {
+  if (mode === "typed") return typedEncode(data);
+  if (mode === "v1") return compactEncode(data); // the old 1.x format, for clients that cannot read 2.x yet
+  return docEncode(data); // lossless 2.x document
 }
 
 /**

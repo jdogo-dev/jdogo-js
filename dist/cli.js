@@ -10,6 +10,7 @@ const path = typeof require !== "undefined" ? require("path") : null;
 const compact_1 = require("./compact");
 const typed_1 = require("./typed");
 const doc_1 = require("./doc");
+const legible_1 = require("./legible");
 const optimizer_1 = require("./optimizer");
 const compute_1 = require("./compute");
 exports.CLI_VERSION = "2.0.0";
@@ -35,16 +36,35 @@ function writeOutput(content, outPath) {
         fs.writeFileSync(resolved, content, "utf-8");
     }
 }
+// Same reader as parse(): typed, 2.x documents, then the 1.x format as a fallback.
+function decodeAny(text) {
+    const trimmed = text.trim();
+    if (trimmed.startsWith("!JDOGO/2")) {
+        return (0, typed_1.typedDecode)(trimmed);
+    }
+    try {
+        return (0, doc_1.decode)(trimmed);
+    }
+    catch {
+        return (0, compact_1.compactDecode)(trimmed);
+    }
+}
+function encodeAs(data, mode) {
+    switch (mode) {
+        case "readable": return (0, legible_1.encodeLegibleKeys)(data);
+        case "typed": return (0, typed_1.typedEncode)(data);
+        case "v1": return (0, compact_1.compactEncode)(data);
+        case "compact":
+        case "doc": return (0, doc_1.encode)(data);
+        default: throw new Error(`Unknown mode "${mode}". Use compact, readable, typed or v1.`);
+    }
+}
 function parseData(raw) {
     try {
         return JSON.parse(raw);
     }
     catch {
-        const trimmed = raw.trim();
-        if (trimmed.startsWith("!JDOGO/2")) {
-            return (0, typed_1.typedDecode)(trimmed);
-        }
-        return (0, compact_1.compactDecode)(trimmed);
+        return decodeAny(raw);
     }
 }
 function runCli(args) {
@@ -93,6 +113,9 @@ function executeCompact(args) {
         if (args[i] === "-o" || args[i] === "--output") {
             out = args[++i];
         }
+        else if (args[i] === "-r" || args[i] === "--readable") {
+            mode = "readable";
+        }
         else if (args[i] === "-m" || args[i] === "--mode") {
             mode = args[++i];
         }
@@ -102,16 +125,7 @@ function executeCompact(args) {
     }
     const raw = readInput(file);
     const data = parseData(raw);
-    let encoded = "";
-    if (mode === "typed") {
-        encoded = (0, typed_1.typedEncode)(data);
-    }
-    else if (mode === "doc") {
-        encoded = (0, doc_1.encode)(data);
-    }
-    else {
-        encoded = (0, compact_1.compactEncode)(data);
-    }
+    const encoded = encodeAs(data, mode);
     writeOutput(encoded, out);
     return 0;
 }
@@ -132,7 +146,7 @@ function executeDecode(args) {
     }
     const raw = readInput(file);
     const trimmed = raw.trim();
-    const data = trimmed.startsWith("!JDOGO/2") ? (0, typed_1.typedDecode)(trimmed) : (0, compact_1.compactDecode)(trimmed);
+    const data = decodeAny(trimmed);
     const jsonStr = JSON.stringify(data, null, indent);
     writeOutput(jsonStr, out);
     return 0;
@@ -142,7 +156,7 @@ function executeStats(args) {
     const raw = readInput(file);
     const data = parseData(raw);
     const jsonStr = JSON.stringify(data, null, 2);
-    const compactStr = (0, compact_1.compactEncode)(data);
+    const compactStr = (0, doc_1.encode)(data);
     const typedStr = (0, typed_1.typedEncode)(data);
     const encoder = new TextEncoder();
     const jsonBytes = encoder.encode(jsonStr).length;
@@ -221,12 +235,16 @@ function executeGbnf(args) {
     if (Array.isArray(data) && data.length > 0 && typeof data[0] === "object" && data[0] !== null) {
         cols = Object.keys(data[0]);
     }
+    // 2.x document rows: cells separated by ",", text that needs it in JSON-style quotes
+    const header = cols.map((c) => JSON.stringify(c).slice(1, -1)).join(",");
     const grammar = `# JDogo GBNF Grammar (Schema: ${cols.join(", ")})
-root ::= header "\\n" rows
-header ::= "@${cols.join(",")}"
+root ::= header "\\n" rows "\\n"?
+header ::= "@${header}"
 rows ::= row ("\\n" row)*
-row ::= ${cols.map(() => 'value').join(' " | " ')}
-value ::= [^|\\n\\r]+
+row ::= ${cols.map(() => "value").join(' "," ')}
+value ::= plain | quoted | ""
+plain ::= [^,\\n\\r"\\[\\]{};]+
+quoted ::= "\\"" ([^"\\\\\\r\\n] | "\\\\" [^\\r\\n])* "\\""
 `;
     writeOutput(grammar, out);
     return 0;
@@ -285,7 +303,7 @@ function printHelp() {
 JDogo CLI: Ultra-compact, LLM-optimized serialization and context management.
 
 Commands:
-  compact     Encode JSON to JDogo compact string
+  compact     Encode JSON to JDogo (-m compact|readable|typed|v1, -r for readable)
   decode      Decode JDogo string to JSON
   schemacard  Generate a compact JDogo Schema Card from tabular data
   eval        Execute an AST query expression locally over tabular data

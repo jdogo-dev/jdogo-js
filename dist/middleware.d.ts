@@ -7,7 +7,7 @@ export declare const APPLICATION_JDOGO_COMPACT = "application/jdogo+compact";
 export declare const APPLICATION_JDOGO_TYPED = "application/jdogo+typed";
 export declare function isJDogoMediaType(mediaType?: string | null): boolean;
 export declare function parseJDogoBody(text: string, mediaType?: string): unknown;
-export declare function formatJDogoBody(data: unknown, mode?: "compact" | "typed"): string;
+export declare function formatJDogoBody(data: unknown, mode?: "compact" | "typed" | "v1"): string;
 /**
  * Express middleware for transparent JDogo negotiation.
  * - Parses incoming application/jdogo request bodies into req.body
