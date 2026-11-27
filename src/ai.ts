@@ -4,6 +4,7 @@
  */
 
 import { compactEncode } from "./compact";
+import { JDOGO_LLM_INSTRUCTION } from "./optimizer";
 import { typedEncode } from "./typed";
 import { encode as docEncode } from "./doc";
 import { encodeLegibleKeys, instructionFor, tableRows, layoutCounted, isPlainTable } from "./legible";
@@ -26,7 +27,7 @@ export function getSystemPromptHeader(): string {
 export function wrapToolOutput(
   data: unknown,
   maxTokens?: number,
-  mode: "compact" | "auto" | "legible" | "doc" | "typed" = "compact",
+  mode: "compact" | "auto" | "legible" | "doc" | "typed" | "v1" = "auto",
   includeInstruction: boolean = true
 ): string {
   if (data === null || data === undefined) {
@@ -47,8 +48,10 @@ export function wrapToolOutput(
     encoded = docEncode(data);
   } else if (mode === "typed") {
     encoded = typedEncode(data);
+  } else if (mode === "v1") {
+    encoded = compactEncode(data); // the old pipe format, only when asked for
   } else {
-    encoded = compactEncode(data);
+    encoded = docEncode(data); // "compact": the lossless 2.x document
   }
 
   if (maxTokens && maxTokens > 0) {
@@ -71,8 +74,10 @@ export function wrapToolOutput(
           subEnc = docEncode(truncated);
         } else if (mode === "typed") {
           subEnc = typedEncode(truncated);
-        } else {
+        } else if (mode === "v1") {
           subEnc = compactEncode(truncated);
+        } else {
+          subEnc = docEncode(truncated);
         }
         return `${subEnc}\n# [TRUNCATED: Showing ${ratio} of ${data.length} records due to token limit]`;
       } else {
@@ -87,7 +92,7 @@ export function wrapToolOutput(
 
 export function compressContext(
   contextItems: unknown[],
-  mode: "compact" | "auto" | "legible" | "doc" | "typed" = "compact"
+  mode: "compact" | "auto" | "legible" | "doc" | "typed" | "v1" = "auto"
 ): string {
   if (!contextItems || contextItems.length === 0) {
     return "";
@@ -123,8 +128,10 @@ export function compressContext(
     body = docEncode(extracted);
   } else if (mode === "typed") {
     body = typedEncode(extracted);
+  } else if (mode === "v1") {
+    return `${JDOGO_LLM_INSTRUCTION}\n\n[CONTEXT DATA]:\n${compactEncode(extracted)}`;
   } else {
-    body = compactEncode(extracted);
+    body = docEncode(extracted);
   }
   return `${getSystemPromptHeader()}\n\n[CONTEXT DATA]:\n${body}`;
 }
@@ -208,7 +215,7 @@ function findIdColumn(data: unknown, idColumn?: string): string | null {
 }
 
 export interface QueryPromptOptions {
-  mode?: "compact" | "auto" | "legible" | "doc" | "typed";
+  mode?: "compact" | "auto" | "legible" | "doc" | "typed" | "v1";
   grounded?: boolean;
   idColumn?: string;
   groundMaxRows?: number;
@@ -218,10 +225,10 @@ export interface QueryPromptOptions {
 export function formatQueryPrompt(
   question: string,
   data: unknown,
-  optionsOrMode: QueryPromptOptions | "compact" | "auto" | "legible" | "doc" | "typed" = "auto",
+  optionsOrMode: QueryPromptOptions | "compact" | "auto" | "legible" | "doc" | "typed" | "v1" = "auto",
   legacyGrounded?: boolean
 ): string {
-  let mode: "compact" | "auto" | "legible" | "doc" | "typed" = "auto";
+  let mode: "compact" | "auto" | "legible" | "doc" | "typed" | "v1" = "auto";
   let grounded = false;
   let idColumn: string | undefined;
   let groundMaxRows = 200;
@@ -246,8 +253,10 @@ export function formatQueryPrompt(
     body = (typeof data === "object" && data !== null) ? typedEncode(data) : String(data);
   } else if (mode === "doc") {
     body = (typeof data === "object" && data !== null) ? docEncode(data) : String(data);
-  } else {
+  } else if (mode === "v1") {
     body = (typeof data === "object" && data !== null) ? compactEncode(data) : String(data);
+  } else {
+    body = (typeof data === "object" && data !== null) ? docEncode(data) : String(data);
   }
 
   const rows = tableRows(body);

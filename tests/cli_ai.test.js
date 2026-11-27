@@ -130,7 +130,8 @@ console.log("✓ All grounding_vectors.json conformance vectors passed byte-for-
 
 const toolOut = wrapToolOutput([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }]);
 assert(toolOut.includes("@id,name"), "Tool output must include header");
-assert(toolOut.includes("1|Alpha"), "Tool output must include row");
+assert(toolOut.includes("1,Alpha"), "Tool output must include row"); // default: the measured prompt layout
+assert(wrapToolOutput([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }], undefined, "v1").includes("1|Alpha"), "v1 keeps the pipe format");
 
 const toolOutAuto = wrapToolOutput([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }], undefined, "auto");
 assert(toolOutAuto.includes("@id,name"), "Auto output must include header");
@@ -144,7 +145,7 @@ const truncatedAuto = wrapToolOutput(largeData, 20, "auto");
 assert(truncatedAuto.includes("TRUNCATED"), "Auto should be truncated when exceeding token limit");
 assert(truncatedAuto.includes("@id,text"), "Auto truncated must include header");
 
-const ctx = compressContext([{ pageContent: "Sample doc snippet", metadata: { source: "web" } }]);
+const ctx = compressContext([{ pageContent: "Sample doc snippet", metadata: { source: "web" } }], "compact"); // the 2.x document with the system header
 assert(ctx.includes("[CONTEXT DATA]:"), "Context block header must be present");
 assert(ctx.includes("Sample doc snippet"), "Doc snippet must be encoded");
 

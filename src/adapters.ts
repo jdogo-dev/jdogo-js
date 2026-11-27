@@ -8,12 +8,18 @@ import { compactEncode } from "./compact";
 import { typedEncode } from "./typed";
 import { generateSchemaCard, COMPUTE_ROUTING_INSTRUCTION } from "./compute";
 import { JDOGO_LLM_INSTRUCTION } from "./optimizer";
+import { encodeLegibleKeys, instructionFor } from "./legible";
+
+/** Describes the 2.x document for models that read it (JDOGO_LLM_INSTRUCTION describes the old pipe format). */
+export const DOC_INSTRUCTION =
+  "Data is in JDogo: the first line, after '@', names the columns; each following line is one row with " +
+  "comma-separated cells in that order. '~' is null. 'col=V' in the header means every row has value V.";
 
 export interface JDogoToolOptions<TArgs = any, TResult = any> {
   name: string;
   description: string;
   parameters?: any;
-  mode?: "doc" | "compact" | "typed" | "schema_card";
+  mode?: "doc" | "compact" | "typed" | "schema_card" | "auto" | "v1";
   includeInstruction?: boolean;
   execute: (args: TArgs) => Promise<TResult> | TResult;
 }
@@ -63,19 +69,23 @@ export function createJDogoTool<TArgs = any, TResult = any>(
         } else {
           encoded = String(raw);
         }
-      } else if (mode === "compact") {
-        encoded = compactEncode(raw);
+      } else if (mode === "v1") {
+        encoded = compactEncode(raw); // the old pipe format, only when asked for
         if (includeInstruction) {
           encoded = `${JDOGO_LLM_INSTRUCTION}\n${encoded}`;
         }
+      } else if (mode === "auto") {
+        encoded = encodeLegibleKeys(raw);
+        const instr = includeInstruction ? instructionFor(encoded) : "";
+        if (instr) encoded = `${instr}\n${encoded}`;
       } else if (mode === "typed") {
         encoded = typedEncode(raw);
       } else {
-        // default "doc" mode
+        // "doc" (default) and "compact": the lossless 2.x document
         if (Array.isArray(raw) || typeof raw === "object") {
           encoded = docEncode(raw);
           if (includeInstruction) {
-            encoded = `${JDOGO_LLM_INSTRUCTION}\n${encoded}`;
+            encoded = `${DOC_INSTRUCTION}\n${encoded}`;
           }
         } else {
           encoded = String(raw);
@@ -92,9 +102,9 @@ export function createJDogoTool<TArgs = any, TResult = any>(
  */
 export function compressDocuments(
   documents: Array<Record<string, any>>,
-  options: { mode?: "doc" | "compact" | "typed" | "schema_card"; includeInstruction?: boolean } = {}
+  options: { mode?: "doc" | "compact" | "typed" | "schema_card" | "auto" | "v1"; includeInstruction?: boolean } = {}
 ): string {
-  const mode = options.mode || "compact";
+  const mode = options.mode || "auto";
   const includeInstruction = options.includeInstruction ?? true;
 
   if (!documents || documents.length === 0) {
@@ -121,14 +131,20 @@ export function compressDocuments(
     return encoded;
   } else if (mode === "typed") {
     return typedEncode(extracted);
-  } else if (mode === "doc") {
-    encoded = docEncode(extracted);
-  } else {
+  } else if (mode === "auto") {
+    // The prompt layout measured in live model runs, with its own instruction
+    encoded = encodeLegibleKeys(extracted);
+    const instr = includeInstruction ? instructionFor(encoded) : "";
+    return instr ? `${instr}\n${encoded}` : encoded;
+  } else if (mode === "v1") {
     encoded = compactEncode(extracted);
+    return includeInstruction ? `${JDOGO_LLM_INSTRUCTION}\n${encoded}` : encoded;
+  } else {
+    encoded = docEncode(extracted); // "doc" and "compact": the lossless 2.x document
   }
 
   if (includeInstruction) {
-    return `${JDOGO_LLM_INSTRUCTION}\n${encoded}`;
+    return `${DOC_INSTRUCTION}\n${encoded}`;
   }
   return encoded;
 }

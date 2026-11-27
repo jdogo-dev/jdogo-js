@@ -2,11 +2,13 @@
  * AI Framework Adapters & Tool Calling Helpers for TypeScript / JavaScript.
  * Compatible with Vercel AI SDK, LangChain.js, LlamaIndex.TS, and generic agentic toolsets.
  */
+/** Describes the 2.x document for models that read it (JDOGO_LLM_INSTRUCTION describes the old pipe format). */
+export declare const DOC_INSTRUCTION: string;
 export interface JDogoToolOptions<TArgs = any, TResult = any> {
     name: string;
     description: string;
     parameters?: any;
-    mode?: "doc" | "compact" | "typed" | "schema_card";
+    mode?: "doc" | "compact" | "typed" | "schema_card" | "auto" | "v1";
     includeInstruction?: boolean;
     execute: (args: TArgs) => Promise<TResult> | TResult;
 }
@@ -29,6 +31,6 @@ export declare function createJDogoTool<TArgs = any, TResult = any>(opts: JDogoT
  * Compresses an array of retrieved documents or structured records into a compact JDogo string.
  */
 export declare function compressDocuments(documents: Array<Record<string, any>>, options?: {
-    mode?: "doc" | "compact" | "typed" | "schema_card";
+    mode?: "doc" | "compact" | "typed" | "schema_card" | "auto" | "v1";
     includeInstruction?: boolean;
 }): string;
