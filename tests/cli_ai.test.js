@@ -179,7 +179,7 @@ fs.writeFileSync(sampleJsonPath, JSON.stringify(testData, null, 2), "utf-8");
 execSync(`node "${binPath}" compact "${sampleJsonPath}" -o "${sampleJdogoPath}"`);
 const jdogoContent = fs.readFileSync(sampleJdogoPath, "utf-8");
 assert(jdogoContent.includes("@server,ping"));
-assert(jdogoContent.includes("us-east-1|12"));
+assert(jdogoContent.includes("us-east-1,12"));  // 2.x document: cells separated by ","
 
 // decode command
 execSync(`node "${binPath}" decode "${sampleJdogoPath}" -o "${decodedJsonPath}"`);

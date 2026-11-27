@@ -93,7 +93,8 @@ function needsQuoteRaw(s: string, inWrap: boolean, prefix: boolean): boolean {
   if (s.length === 0) return true;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
-    if (unsafeChar(ch, inWrap) || (prefix && ch === "+")) return true;
+    // An affix with + $ ^ must be quoted: the decoder reads a prefix up to '$' and a suffix up to '^' or '+'
+    if (unsafeChar(ch, inWrap) || (prefix && (ch === "+" || ch === "$" || ch === "^"))) return true;
   }
   return false;
 }
@@ -260,6 +261,45 @@ function collectKeys(maps: Array<Record<string, unknown>>): string[] | null {
 }
 
 /** ASCII digits written the way a number is written back: no leading zero (except "0" itself). */
+/** sameValue for lists and objects too: same types, same keys in the same order, same items. */
+function deepSame(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => deepSame(x, b[i]));
+  if (a !== null && typeof a === "object") {
+    if (b === null || typeof b !== "object" || Array.isArray(b)) return false;
+    const ka = Object.keys(a as object), kb = Object.keys(b as object);
+    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && deepSame((a as any)[k], (b as any)[k]));
+  }
+  return typeof a === typeof b && Object.is(a, b);
+}
+
+function copyDeep<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(copyDeep) as unknown as T;
+  if (v !== null && typeof v === "object") {
+    const o: Record<string, unknown> = {};
+    for (const k of Object.keys(v as object)) o[k] = copyDeep((v as any)[k]);
+    return o as T;
+  }
+  return v;
+}
+
+const BOUNDARY_SEPARATORS = "_-:/.@#";
+
+/** The Java codec's snapSuffix: the longest common suffix after the prefix, cut so that it starts at a
+ *  separator ('@company.internal', '/END'), never inside a word or number. */
+function snapSuffix(strs: string[], pfxLen: number): string {
+  if (strs.length === 0 || strs.some((s) => s.length <= pfxLen)) return "";
+  const rest = strs.map((s) => s.slice(pfxLen));
+  const k = Math.min(...rest.map((r) => r.length));
+  let common = 0;
+  while (common < k && rest.every((r) => r[r.length - 1 - common] === rest[0][rest[0].length - 1 - common])) common++;
+  if (common === 0) return "";
+  const sfx = rest[0].slice(rest[0].length - common);
+  for (let i = 0; i < sfx.length; i++) {
+    if (BOUNDARY_SEPARATORS.includes(sfx[i])) return sfx.slice(i);
+  }
+  return "";
+}
+
 function isCanonicalUint(s: string): boolean {
   return s.length <= 17 && /^(0|[1-9][0-9]*)$/.test(s); // at most 17 digits, like Java's canonicalInt
 }
@@ -329,8 +369,9 @@ function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | n
       if (nonNull.length === maps.length) {
         const first = nonNull[0];
         if (
-          (typeof first === "string" || typeof first === "number" || typeof first === "boolean") &&
-          nonNull.every(v => Object.is(v, first)) // Object.is keeps -0 apart from 0, as Java does
+          (typeof first === "string" || typeof first === "number" || typeof first === "boolean" ||
+            (first !== null && typeof first === "object")) &&
+          nonNull.every(v => deepSame(v, first)) // Object.is keeps -0 apart from 0, as Java does
         ) {
           f.kind = CONST;
           f.constVal = first;
@@ -397,9 +438,18 @@ function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | n
               f.delta = true;
               fields.push(f);
               continue;
-            } else if (pfx.length >= 5) {
+            }
+          }
+          // A shared suffix (emails, paths, hosts), as the Java codec writes it: '$@company.internal'
+          const usePfx = pfx.length >= 5 ? pfx : "";
+          let sfx = strs.length >= 3 ? snapSuffix(strs, usePfx.length) : "";
+          if (sfx.length < 2 || strs.some((x) => x.length <= usePfx.length + sfx.length)) sfx = "";
+          if (usePfx || sfx) {
+            const saved = (usePfx.length + sfx.length) * strs.length - usePfx.length - sfx.length - 2;
+            if (saved >= 0.05 * strs.reduce((a, x) => a + x.length, 0)) {
               f.kind = PREFIX;
-              f.prefix = pfx;
+              f.prefix = usePfx || undefined;
+              f.suffix = sfx || undefined;
               fields.push(f);
               continue;
             }
@@ -434,7 +484,8 @@ function writeHeaderSpecs(fields: Field[]): string {
         s += "@" + (f.dict || []).map(d => writeRawString(d, false)).join(";");
         break;
       case PREFIX:
-        s += "^" + (needsQuoteRaw(f.prefix || "", false, true) ? quote(f.prefix || "") : f.prefix || "");
+        if (f.prefix) s += "^" + (needsQuoteRaw(f.prefix, false, true) ? quote(f.prefix) : f.prefix);
+        if (f.suffix) s += "$" + (needsQuoteRaw(f.suffix, false, true) ? quote(f.suffix) : f.suffix);
         if (f.delta) s += "+";
         break;
       case DELTA:
@@ -534,7 +585,7 @@ function writeLeaf(f: Field, v: unknown, inWrap: boolean): string {
   }
   if (f.kind === PREFIX) {
     const s = String(v);
-    const suf = s.slice(f.prefix?.length || 0);
+    const suf = s.slice(f.prefix?.length || 0, s.length - (f.suffix?.length || 0));
     if (f.delta) {
       const cur = BigInt(suf);
       const prev = f.prev !== undefined ? BigInt(f.prev) : 0n;
@@ -972,7 +1023,7 @@ function parseFields(
 ): void {
   for (const f of fields) {
     if (f.kind === CONST) {
-      target[f.name] = f.constVal;
+      target[f.name] = copyDeep(f.constVal); // each row gets its own copy of a constant list or object
       continue;
     }
     if (f.kind === OBJ && !f.wrapped) {

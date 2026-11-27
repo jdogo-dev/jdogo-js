@@ -90,5 +90,27 @@ for (const v of vectors) {
 }
 assert(exact > 150, `expected most vectors to be JS-exact, got ${exact}`);
 
+// Affixes holding $ ^ + must be quoted: a '$' prefix used to decode as 'alphaUS-PAY-'
+for (const vals of [["$US-PAY-alpha", "$US-PAY-beta", "$US-PAY-gamma"], ["PAY+X-alpha", "PAY+X-beta", "PAY+X-gamma"],
+                    ["alpha$x/END", "beta$x/END", "gamma$x/END"], ["alpha^x/END", "beta^x/END", "gamma^x/END"]]) {
+  const rows = vals.map((a) => ({ a }));
+  assert.deepStrictEqual(jdogo.parse(jdogo.stringify(rows)), rows, vals.join("|"));
+}
+{
+  const rows = Array.from({ length: 6 }, (_, i) => ({ email: `user${i}@company.internal` }));
+  const text = jdogo.stringify(rows);
+  assert(text.startsWith("@email$@company.internal"), text);
+  assert.deepStrictEqual(jdogo.parse(text), rows);
+}
+{
+  const rows = Array.from({ length: 4 }, (_, i) => ({ id: i, actions: ["s3:Get", "s3:Put"] }));
+  const text = jdogo.stringify(rows);
+  assert(text.split("\n")[0].includes("actions=[s3:Get,s3:Put]"), text);
+  const back = jdogo.parse(text);
+  assert.deepStrictEqual(back, rows);
+  back[0].actions.push("x");
+  assert.deepStrictEqual(back[1].actions, ["s3:Get", "s3:Put"]);
+}
+
 console.log("All TypeScript SDK tests passed successfully!");
 

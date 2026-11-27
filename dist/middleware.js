@@ -12,6 +12,7 @@ exports.jdogoExpressMiddleware = jdogoExpressMiddleware;
 exports.jdogoResponse = jdogoResponse;
 const compact_1 = require("./compact");
 const typed_1 = require("./typed");
+const doc_1 = require("./doc");
 exports.APPLICATION_JDOGO = "application/jdogo";
 exports.APPLICATION_JDOGO_COMPACT = "application/jdogo+compact";
 exports.APPLICATION_JDOGO_TYPED = "application/jdogo+typed";
@@ -27,10 +28,20 @@ function parseJDogoBody(text, mediaType) {
     if ((mediaType && mediaType.includes("typed")) || text.trim().startsWith("!JDOGO/2")) {
         return (0, typed_1.typedDecode)(text);
     }
-    return (0, compact_1.compactDecode)(text);
+    // 2.x document first (it also reads plain JSON); the 1.x format is a fallback for old clients
+    try {
+        return (0, doc_1.decode)(text);
+    }
+    catch {
+        return (0, compact_1.compactDecode)(text);
+    }
 }
 function formatJDogoBody(data, mode = "compact") {
-    return mode === "typed" ? (0, typed_1.typedEncode)(data) : (0, compact_1.compactEncode)(data);
+    if (mode === "typed")
+        return (0, typed_1.typedEncode)(data);
+    if (mode === "v1")
+        return (0, compact_1.compactEncode)(data); // the old 1.x format, for clients that cannot read 2.x yet
+    return (0, doc_1.encode)(data); // lossless 2.x document
 }
 /**
  * Express middleware for transparent JDogo negotiation.
