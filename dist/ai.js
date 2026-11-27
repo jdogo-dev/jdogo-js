@@ -14,10 +14,11 @@ exports.parseGroundedAnswer = parseGroundedAnswer;
 exports.formatQueryPrompt = formatQueryPrompt;
 exports.ask = ask;
 const compact_1 = require("./compact");
+const optimizer_1 = require("./optimizer");
 const typed_1 = require("./typed");
 const doc_1 = require("./doc");
 const legible_1 = require("./legible");
-const optimizer_1 = require("./optimizer");
+const optimizer_2 = require("./optimizer");
 exports.STANDARD_JDOGO_SYSTEM_PROMPT = `# FORMAT SPECIFICATION: JDOGO 2.1
 To maximize bandwidth and token efficiency, structured data is communicated using the JDogo serialization format.
 - Tabular collections begin with an '@' header row naming column keys: @col1,col2,col3
@@ -30,7 +31,7 @@ When responding with structured tabular datasets, emit strictly formatted JDogo 
 function getSystemPromptHeader() {
     return exports.STANDARD_JDOGO_SYSTEM_PROMPT.trim();
 }
-function wrapToolOutput(data, maxTokens, mode = "compact", includeInstruction = true) {
+function wrapToolOutput(data, maxTokens, mode = "auto", includeInstruction = true) {
     if (data === null || data === undefined) {
         return "~";
     }
@@ -51,11 +52,14 @@ function wrapToolOutput(data, maxTokens, mode = "compact", includeInstruction = 
     else if (mode === "typed") {
         encoded = (0, typed_1.typedEncode)(data);
     }
+    else if (mode === "v1") {
+        encoded = (0, compact_1.compactEncode)(data); // the old pipe format, only when asked for
+    }
     else {
-        encoded = (0, compact_1.compactEncode)(data);
+        encoded = (0, doc_1.encode)(data); // "compact": the lossless 2.x document
     }
     if (maxTokens && maxTokens > 0) {
-        const est = (0, optimizer_1.estimateTokens)(encoded);
+        const est = (0, optimizer_2.estimateTokens)(encoded);
         if (est > maxTokens) {
             if (Array.isArray(data) && data.length > 1) {
                 const ratio = Math.max(1, Math.floor(data.length * (maxTokens / est)));
@@ -77,8 +81,11 @@ function wrapToolOutput(data, maxTokens, mode = "compact", includeInstruction = 
                 else if (mode === "typed") {
                     subEnc = (0, typed_1.typedEncode)(truncated);
                 }
-                else {
+                else if (mode === "v1") {
                     subEnc = (0, compact_1.compactEncode)(truncated);
+                }
+                else {
+                    subEnc = (0, doc_1.encode)(truncated);
                 }
                 return `${subEnc}\n# [TRUNCATED: Showing ${ratio} of ${data.length} records due to token limit]`;
             }
@@ -90,7 +97,7 @@ function wrapToolOutput(data, maxTokens, mode = "compact", includeInstruction = 
     }
     return encoded;
 }
-function compressContext(contextItems, mode = "compact") {
+function compressContext(contextItems, mode = "auto") {
     if (!contextItems || contextItems.length === 0) {
         return "";
     }
@@ -124,8 +131,11 @@ function compressContext(contextItems, mode = "compact") {
     else if (mode === "typed") {
         body = (0, typed_1.typedEncode)(extracted);
     }
+    else if (mode === "v1") {
+        return `${optimizer_1.JDOGO_LLM_INSTRUCTION}\n\n[CONTEXT DATA]:\n${(0, compact_1.compactEncode)(extracted)}`;
+    }
     else {
-        body = (0, compact_1.compactEncode)(extracted);
+        body = (0, doc_1.encode)(extracted);
     }
     return `${getSystemPromptHeader()}\n\n[CONTEXT DATA]:\n${body}`;
 }
@@ -236,8 +246,11 @@ function formatQueryPrompt(question, data, optionsOrMode = "auto", legacyGrounde
     else if (mode === "doc") {
         body = (typeof data === "object" && data !== null) ? (0, doc_1.encode)(data) : String(data);
     }
-    else {
+    else if (mode === "v1") {
         body = (typeof data === "object" && data !== null) ? (0, compact_1.compactEncode)(data) : String(data);
+    }
+    else {
+        body = (typeof data === "object" && data !== null) ? (0, doc_1.encode)(data) : String(data);
     }
     const rows = (0, legible_1.tableRows)(body);
     // 2. Check grounding eligibility

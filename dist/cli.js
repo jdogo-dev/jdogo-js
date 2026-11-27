@@ -13,7 +13,7 @@ const doc_1 = require("./doc");
 const legible_1 = require("./legible");
 const optimizer_1 = require("./optimizer");
 const compute_1 = require("./compute");
-exports.CLI_VERSION = "2.0.0";
+exports.CLI_VERSION = "2.1.0";
 function readInput(filePath) {
     if (!filePath || filePath === "-") {
         return fs.readFileSync(0, "utf-8");

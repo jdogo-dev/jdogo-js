@@ -13,7 +13,7 @@ const compactStr = jdogo.stringify(testData);
 console.log("Compact Payload:\n" + compactStr);
 // stringify writes the document format, the same text as docEncode and Java's DocCodec
 assert.strictEqual(compactStr, jdogo.docEncode(testData));
-assert(compactStr.startsWith("@id+,name,score,active\n"), "Must start with header");
+assert(compactStr.startsWith("@id,name,score,active\n"), "Must start with header"); // steps only from 4 rows, as Java
 assert.deepStrictEqual(jdogo.parse(compactStr), testData);
 // Text written by the 1.x format still parses
 const v1Str = jdogo.stringify(testData, "v1");
@@ -92,14 +92,16 @@ assert(exact > 150, `expected most vectors to be JS-exact, got ${exact}`);
 
 // Affixes holding $ ^ + must be quoted: a '$' prefix used to decode as 'alphaUS-PAY-'
 for (const vals of [["$US-PAY-alpha", "$US-PAY-beta", "$US-PAY-gamma"], ["PAY+X-alpha", "PAY+X-beta", "PAY+X-gamma"],
-                    ["alpha$x/END", "beta$x/END", "gamma$x/END"], ["alpha^x/END", "beta^x/END", "gamma^x/END"]]) {
+                    ["alpha$x/END", "beta$x/END", "gamma$x/END"], ["alpha^x/END", "beta^x/END", "gamma^x/END"],
+                    ["PAY-X-~", "PAY-X-~2", "PAY-X-^", "PAY-X-^", "PAY-X-alpha"],
+                    ["~@company.internal", "^@company.internal", "~1@company.internal", "x@company.internal"]]) {
   const rows = vals.map((a) => ({ a }));
   assert.deepStrictEqual(jdogo.parse(jdogo.stringify(rows)), rows, vals.join("|"));
 }
 {
   const rows = Array.from({ length: 6 }, (_, i) => ({ email: `user${i}@company.internal` }));
   const text = jdogo.stringify(rows);
-  assert(text.startsWith("@email$@company.internal"), text);
+  assert(text.split("\n")[0].includes("$@company.internal"), text); // Java also lifts the 'user' prefix
   assert.deepStrictEqual(jdogo.parse(text), rows);
 }
 {

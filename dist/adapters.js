@@ -4,6 +4,7 @@
  * Compatible with Vercel AI SDK, LangChain.js, LlamaIndex.TS, and generic agentic toolsets.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.DOC_INSTRUCTION = void 0;
 exports.toSchemaCard = toSchemaCard;
 exports.createJDogoTool = createJDogoTool;
 exports.compressDocuments = compressDocuments;
@@ -12,6 +13,10 @@ const compact_1 = require("./compact");
 const typed_1 = require("./typed");
 const compute_1 = require("./compute");
 const optimizer_1 = require("./optimizer");
+const legible_1 = require("./legible");
+/** Describes the 2.x document for models that read it (JDOGO_LLM_INSTRUCTION describes the old pipe format). */
+exports.DOC_INSTRUCTION = "Data is in JDogo: the first line, after '@', names the columns; each following line is one row with " +
+    "comma-separated cells in that order. '~' is null. 'col=V' in the header means every row has value V.";
 /**
  * Serializes any row array into a hoisted JDogo Schema Card.
  */
@@ -46,21 +51,27 @@ function createJDogoTool(opts) {
                     encoded = String(raw);
                 }
             }
-            else if (mode === "compact") {
-                encoded = (0, compact_1.compactEncode)(raw);
+            else if (mode === "v1") {
+                encoded = (0, compact_1.compactEncode)(raw); // the old pipe format, only when asked for
                 if (includeInstruction) {
                     encoded = `${optimizer_1.JDOGO_LLM_INSTRUCTION}\n${encoded}`;
                 }
+            }
+            else if (mode === "auto") {
+                encoded = (0, legible_1.encodeLegibleKeys)(raw);
+                const instr = includeInstruction ? (0, legible_1.instructionFor)(encoded) : "";
+                if (instr)
+                    encoded = `${instr}\n${encoded}`;
             }
             else if (mode === "typed") {
                 encoded = (0, typed_1.typedEncode)(raw);
             }
             else {
-                // default "doc" mode
+                // "doc" (default) and "compact": the lossless 2.x document
                 if (Array.isArray(raw) || typeof raw === "object") {
                     encoded = (0, doc_1.encode)(raw);
                     if (includeInstruction) {
-                        encoded = `${optimizer_1.JDOGO_LLM_INSTRUCTION}\n${encoded}`;
+                        encoded = `${exports.DOC_INSTRUCTION}\n${encoded}`;
                     }
                 }
                 else {
@@ -75,7 +86,7 @@ function createJDogoTool(opts) {
  * Compresses an array of retrieved documents or structured records into a compact JDogo string.
  */
 function compressDocuments(documents, options = {}) {
-    const mode = options.mode || "compact";
+    const mode = options.mode || "auto";
     const includeInstruction = options.includeInstruction ?? true;
     if (!documents || documents.length === 0) {
         return "";
@@ -101,14 +112,21 @@ function compressDocuments(documents, options = {}) {
     else if (mode === "typed") {
         return (0, typed_1.typedEncode)(extracted);
     }
-    else if (mode === "doc") {
-        encoded = (0, doc_1.encode)(extracted);
+    else if (mode === "auto") {
+        // The prompt layout measured in live model runs, with its own instruction
+        encoded = (0, legible_1.encodeLegibleKeys)(extracted);
+        const instr = includeInstruction ? (0, legible_1.instructionFor)(encoded) : "";
+        return instr ? `${instr}\n${encoded}` : encoded;
+    }
+    else if (mode === "v1") {
+        encoded = (0, compact_1.compactEncode)(extracted);
+        return includeInstruction ? `${optimizer_1.JDOGO_LLM_INSTRUCTION}\n${encoded}` : encoded;
     }
     else {
-        encoded = (0, compact_1.compactEncode)(extracted);
+        encoded = (0, doc_1.encode)(extracted); // "doc" and "compact": the lossless 2.x document
     }
     if (includeInstruction) {
-        return `${optimizer_1.JDOGO_LLM_INSTRUCTION}\n${encoded}`;
+        return `${exports.DOC_INSTRUCTION}\n${encoded}`;
     }
     return encoded;
 }

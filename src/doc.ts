@@ -300,6 +300,135 @@ function snapSuffix(strs: string[], pfxLen: number): string {
   return "";
 }
 
+// ------------------------------------------------------------------ column choices (port of the Java codec's optimizeLeaf)
+
+const isLetter = (c: string) => /\p{L}/u.test(c);
+const isSpace = (c: string) => /\s/u.test(c);
+
+/** The Java codec's calibrated token estimate: digit runs cost 1 per 3, letter runs 1 per 4, other symbols 1. */
+function tokEst(s: string): number {
+  let tokens = 0, i = 0;
+  const n = s.length;
+  while (i < n) {
+    const c = s[i];
+    let j = i;
+    if (c >= "0" && c <= "9") {
+      while (j < n && s[j] >= "0" && s[j] <= "9") j++;
+      tokens += Math.floor((j - i + 2) / 3);
+    } else if (isLetter(c)) {
+      while (j < n && isLetter(s[j])) j++;
+      tokens += Math.max(1, Math.floor((j - i + 2) / 4));
+    } else if (isSpace(c)) {
+      j++;
+    } else {
+      j++;
+      tokens++;
+    }
+    i = j;
+  }
+  return tokens;
+}
+const tokEstStr = (s: string) => (s.length === 0 ? 1 : tokEst(s) + (needsQuoteRaw(s, false, false) ? 2 : 0));
+const rawAffix = (p: string) => (needsQuoteRaw(p, false, true) ? quote(p) : p);
+const digitsOf = (x: bigint) => (x < 0n ? (-x).toString().length + 1 : x.toString().length);
+
+/** The Java codec's snapPrefix: the common prefix, cut after its last separator, or after a letter that every
+ *  value follows with a digit ('ORD-' in 'ORD-1', 'v' in 'v12'). */
+function snapPrefix(strs: string[]): string {
+  let lcp = strs[0];
+  for (let i = 1; i < strs.length; i++) {
+    const s = strs[i];
+    let k = 0;
+    const m = Math.min(lcp.length, s.length);
+    while (k < m && lcp[k] === s[k]) k++;
+    if (k === 0) return "";
+    lcp = lcp.slice(0, k);
+  }
+  let best = 0;
+  for (let i = 0; i < lcp.length; i++) {
+    const c = lcp[i];
+    if (BOUNDARY_SEPARATORS.includes(c)) best = i + 1;
+    else if (isLetter(c) && strs.every((s) => s.length > i + 1 && s[i + 1] >= "0" && s[i + 1] <= "9")) best = i + 1;
+  }
+  if (best > 0) {
+    const code = lcp.charCodeAt(best - 1);
+    if (code >= 0xd800 && code <= 0xdbff) best--; // never split a surrogate pair
+  }
+  return lcp.slice(0, best);
+}
+
+const canonicalInt = (s: string) => s.length > 0 && s.length <= 17 && /^[0-9]+$/.test(s) && (s.length === 1 || s[0] !== "0");
+
+/** Choose a column form exactly as the Java codec does. Returns true when one was chosen. */
+function optimizeLeaf(f: Field, vals: unknown[]): boolean {
+  const first = vals[0];
+  if (vals.every((v) => deepSame(v, first))) {
+    f.kind = CONST;
+    f.constVal = first;
+    return true;
+  }
+  const n = vals.length;
+  const LIMIT = 1n << 63n;
+  if (n >= 4 && vals.every(isInteger)) {
+    const nums = vals.map((v) => BigInt(v as number | bigint));
+    let prev = 0n;
+    const ds = nums.map((x) => { const d = x - prev; prev = x; return d; });
+    if (nums.every((x) => x >= -LIMIT && x < LIMIT) && ds.every((d) => d >= -LIMIT && d < LIMIT)) {
+      const plain = nums.reduce((a, x) => a + Math.floor((digitsOf(x) + 2) / 3), 0);
+      const dc = ds.reduce((a, d) => a + Math.floor((digitsOf(d) + 2) / 3), 0);
+      if (dc <= plain * 0.85) {
+        f.kind = DELTA;
+        f.delta = true;
+        return true;
+      }
+    }
+    return false;
+  }
+  if (!vals.every((v) => typeof v === "string")) return false;
+  const strs = vals as string[];
+  const distinct = [...new Set(strs)];
+  const pfx = snapPrefix(strs);
+  const sfx = snapSuffix(strs, pfx.length);
+  const canDict = n >= 4 && distinct.length <= 99 && distinct.length * 2 <= n;
+  const canAffix = n >= 3 && (pfx.length >= 2 || sfx.length >= 2);
+  if (!canDict && !canAffix) return false;
+  const plain = strs.reduce((a, v) => a + tokEstStr(v), 0);
+  let bestCost = plain * 0.95;
+  let best: "dict" | "affix" | null = null;
+  let prefixDelta = false;
+  if (canDict) {
+    const dc = distinct.reduce((a, k) => a + tokEstStr(k) + 1, 0) + n;
+    if (dc < bestCost) { bestCost = dc; best = "dict"; }
+  }
+  if (canAffix) {
+    const inner = strs.map((v) => v.slice(pfx.length, v.length - sfx.length));
+    let pc = (pfx ? tokEst(rawAffix(pfx)) + 1 : 0) + (sfx ? tokEst(rawAffix(sfx)) + 1 : 0);
+    pc += inner.reduce((a, x) => a + tokEstStr(x), 0);
+    let pd = Infinity;
+    if (!sfx && pfx && inner.every(canonicalInt)) {
+      let prev = 0n;
+      const ds = inner.map((x) => { const c = BigInt(x); const d = c - prev; prev = c; return d; });
+      pd = tokEst(rawAffix(pfx)) + 2 + ds.reduce((a, d) => a + Math.floor((digitsOf(d) + 2) / 3), 0);
+    }
+    if (pd < pc && pd < bestCost) { bestCost = pd; best = "affix"; prefixDelta = true; }
+    else if (pc < bestCost) { bestCost = pc; best = "affix"; prefixDelta = false; }
+  }
+  if (best === "dict") {
+    f.kind = DICT;
+    f.dict = distinct;
+    f.dictIndex = new Map(distinct.map((k, i) => [k, i]));
+    return true;
+  }
+  if (best === "affix") {
+    f.kind = PREFIX;
+    f.prefix = pfx || undefined;
+    f.suffix = sfx || undefined;
+    f.delta = prefixDelta;
+    return true;
+  }
+  return false;
+}
+
 function isCanonicalUint(s: string): boolean {
   return s.length <= 17 && /^(0|[1-9][0-9]*)$/.test(s); // at most 17 digits, like Java's canonicalInt
 }
@@ -365,96 +494,9 @@ function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | n
     }
 
     if (!handled && o.opt && nonAbsent.length === maps.length && maps.length >= 2) {
-      // 1. CONST
-      if (nonNull.length === maps.length) {
-        const first = nonNull[0];
-        if (
-          (typeof first === "string" || typeof first === "number" || typeof first === "boolean" ||
-            (first !== null && typeof first === "object")) &&
-          nonNull.every(v => deepSame(v, first)) // Object.is keeps -0 apart from 0, as Java does
-        ) {
-          f.kind = CONST;
-          f.constVal = first;
-          fields.push(f);
-          continue;
-        }
-      }
-
-      // 2. DELTA (pure integers)
-      // Values and their differences must fit a signed 64-bit integer, as the Java decoder reads them.
-      const LIMIT = 1n << 62n;
-      const fits = (n: unknown) => { const b = BigInt(n as number | bigint); return b < LIMIT && b > -LIMIT; };
-      if (nonNull.length === maps.length && nonNull.every(isInteger) && nonNull.every(fits)) {
-        const nums = nonNull.map(n => BigInt(n as number | bigint));
-        let mono = true;
-        for (let i = 1; i < nums.length; i++) {
-          if (nums[i] < nums[i - 1]) {
-            mono = false;
-            break;
-          }
-        }
-        if (mono && nums[nums.length - 1] > nums[0]) {
-          f.kind = DELTA;
-          f.delta = true;
-          fields.push(f);
-          continue;
-        }
-      }
-
-      // 3. DICT / PREFIX for strings
-      if (nonNull.length === maps.length && nonNull.every(v => typeof v === "string")) {
-        const strs = nonNull as string[];
-        const unique = Array.from(new Set(strs));
-        if (unique.length >= 2 && unique.length <= 16 && unique.length * 2 < strs.length) {
-          let totalLen = 0;
-          for (const u of unique) totalLen += u.length;
-          if (totalLen < strs.reduce((acc, s) => acc + s.length, 0) / 2) {
-            f.kind = DICT;
-            f.dict = unique;
-            f.dictIndex = new Map(unique.map((s, idx) => [s, idx]));
-            fields.push(f);
-            continue;
-          }
-        }
-
-        // PREFIX + DELTA
-        if (strs.length >= 2 && strs[0].length >= 3) {
-          let pfx = strs[0];
-          for (let i = 1; i < strs.length; i++) {
-            while (pfx.length > 0 && !strs[i].startsWith(pfx)) {
-              pfx = pfx.slice(0, -1);
-            }
-          }
-          // Never cut inside a number: 'ORD-100000'..'ORD-100010' share 'ORD-1000', but the
-          // suffixes '00'..'10' would lose their leading zero. Cut where the digits start.
-          while (pfx.length > 0 && pfx[pfx.length - 1] >= "0" && pfx[pfx.length - 1] <= "9") {
-            pfx = pfx.slice(0, -1);
-          }
-          if (pfx.length >= 3) {
-            const suffixes = strs.map(s => s.slice(pfx.length));
-            if (suffixes.every(isCanonicalUint)) {
-              f.kind = PREFIX;
-              f.prefix = pfx;
-              f.delta = true;
-              fields.push(f);
-              continue;
-            }
-          }
-          // A shared suffix (emails, paths, hosts), as the Java codec writes it: '$@company.internal'
-          const usePfx = pfx.length >= 5 ? pfx : "";
-          let sfx = strs.length >= 3 ? snapSuffix(strs, usePfx.length) : "";
-          if (sfx.length < 2 || strs.some((x) => x.length <= usePfx.length + sfx.length)) sfx = "";
-          if (usePfx || sfx) {
-            const saved = (usePfx.length + sfx.length) * strs.length - usePfx.length - sfx.length - 2;
-            if (saved >= 0.05 * strs.reduce((a, x) => a + x.length, 0)) {
-              f.kind = PREFIX;
-              f.prefix = usePfx || undefined;
-              f.suffix = sfx || undefined;
-              fields.push(f);
-              continue;
-            }
-          }
-        }
+      if (optimizeLeaf(f, nonAbsent)) {
+        fields.push(f);
+        continue;
       }
     }
 
@@ -593,6 +635,8 @@ function writeLeaf(f: Field, v: unknown, inWrap: boolean): string {
       f.prev = cur;
       return diff.toString();
     }
+    // Readers take a leading '~' as null and a lone '^' as "same as above" in affix columns too
+    if (suf.startsWith("~") || suf.startsWith("^")) return quote(suf);
     return writeRawString(suf, inWrap);
   }
   if (f.kind === DELTA) {
