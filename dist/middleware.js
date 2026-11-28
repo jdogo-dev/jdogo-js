@@ -25,15 +25,19 @@ function isJDogoMediaType(mediaType) {
         mt.includes(exports.APPLICATION_JDOGO_TYPED));
 }
 function parseJDogoBody(text, mediaType) {
+    if (text.charCodeAt(0) === 0xfeff)
+        text = text.slice(1);
     if ((mediaType && mediaType.includes("typed")) || text.trim().startsWith("!JDOGO/2")) {
         return (0, typed_1.typedDecode)(text);
     }
-    // 2.x document first (it also reads plain JSON); the 1.x format is a fallback for old clients
+    // 2.x document first (it also reads plain JSON); 1.x only for text that carries 1.x markers
     try {
         return (0, doc_1.decode)(text);
     }
-    catch {
-        return (0, compact_1.compactDecode)(text);
+    catch (e) {
+        if ((0, doc_1.looksV1)(text))
+            return (0, compact_1.compactDecode)(text);
+        throw e;
     }
 }
 function formatJDogoBody(data, mode = "compact") {

@@ -5,7 +5,7 @@
 
 import { compactEncode, compactDecode } from "./compact";
 import { typedEncode, typedDecode } from "./typed";
-import { encode as docEncode, decode as docDecode } from "./doc";
+import { encode as docEncode, decode as docDecode, looksV1 } from "./doc";
 
 export const APPLICATION_JDOGO = "application/jdogo";
 export const APPLICATION_JDOGO_COMPACT = "application/jdogo+compact";
@@ -22,14 +22,16 @@ export function isJDogoMediaType(mediaType?: string | null): boolean {
 }
 
 export function parseJDogoBody(text: string, mediaType?: string): unknown {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   if ((mediaType && mediaType.includes("typed")) || text.trim().startsWith("!JDOGO/2")) {
     return typedDecode(text);
   }
-  // 2.x document first (it also reads plain JSON); the 1.x format is a fallback for old clients
+  // 2.x document first (it also reads plain JSON); 1.x only for text that carries 1.x markers
   try {
     return docDecode(text);
-  } catch {
-    return compactDecode(text);
+  } catch (e) {
+    if (looksV1(text)) return compactDecode(text);
+    throw e;
   }
 }
 

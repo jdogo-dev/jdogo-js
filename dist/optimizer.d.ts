@@ -15,3 +15,27 @@ export interface SavingsReport {
 }
 export declare function calculateSavings(jsonData: unknown, mode?: "compact" | "typed"): SavingsReport;
 export declare function optimizePrompt(prompt: string, data: unknown, placeholder?: string, includeInstruction?: boolean, mode?: "compact" | "typed"): string;
+export interface CandidateFormat {
+    format: string;
+    tokens: number;
+}
+export interface OptimizationReceipt {
+    chosen: string;
+    reason: string;
+    tokenizer: string;
+    candidates: CandidateFormat[];
+    instructionTokens: number;
+    savedTokens: number;
+    savedPercent: number;
+    fallback: string | null;
+    encodeMs: number;
+}
+export interface OptimizationResult {
+    text: string;
+    receipt: OptimizationReceipt;
+}
+export declare function _encodeToon(data: unknown): string;
+export declare function optimize(data: unknown, options?: {
+    mode?: "compact" | "typed" | "v1";
+    instructionTokens?: number;
+}): OptimizationResult;

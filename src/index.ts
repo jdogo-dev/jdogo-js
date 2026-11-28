@@ -16,12 +16,12 @@ export * from "./cli";
 export * as doc from "./doc";
 export * as context from "./context";
 export * as providers from "./providers";
-export { encode as docEncode, decode as docDecode, iterDecode as iterDocDecode, DocStreamReader, DocStreamWriter } from "./doc";
+export { encode as docEncode, decode as docDecode, iterDecode as iterDocDecode, DocStreamReader, DocStreamWriter, looksV1 } from "./doc";
 
 import { compactEncode, compactDecode } from "./compact";
 import { encodeLegibleKeys } from "./legible";
 import { typedEncode, typedDecode } from "./typed";
-import { encode as docEncode, decode as docDecode } from "./doc";
+import { encode as docEncode, decode as docDecode, looksV1 } from "./doc";
 
 /**
  * Readable JDogo: full key names and full values, with no deltas, hoisted prefixes or ditto marks.
@@ -68,15 +68,27 @@ export function stringify(obj: unknown, mode: StringifyMode = "compact"): string
  * Parse JDogo text. format "auto" (default) reads typed (!JDOGO/2) and document text, and falls
  * back to the 1.x reader when the text is not a valid document, so older text still parses.
  */
+/** Reads a 2.x document (which includes any JSON) or typed text. Text written by 1.x still loads: when it is
+ *  not a valid document and carries a 1.x marker ('|'-separated rows), the 1.x reader is used. Anything
+ *  else that does not parse throws; it is never turned into made-up values. */
 export function parse(text: string, format: "auto" | "doc" | "v1" = "auto"): unknown {
   if (format === "v1") return compactDecode(text);
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   if (text.trim().startsWith("!JDOGO/2")) return typedDecode(text);
   if (format === "doc") return docDecode(text);
   if (format !== "auto") throw new Error(`unknown format ${JSON.stringify(format)}: use auto, doc or v1`);
+  return readAuto(text);
+}
+
+/** The reading rule parse() and the HTTP middleware share. */
+export function readAuto(text: string): unknown {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  if (text.trim().startsWith("!JDOGO/2")) return typedDecode(text);
   try {
     return docDecode(text);
-  } catch {
-    return compactDecode(text);
+  } catch (e) {
+    if (looksV1(text)) return compactDecode(text);
+    throw e;
   }
 }
 
