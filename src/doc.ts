@@ -1361,10 +1361,11 @@ export function decode(text: string, maxDepth: number = 64, maxCollection: numbe
 }
 
 function decodeDocument(text: string, maxDepth: number, maxCollection: number): unknown {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1); // a byte-order mark is not part of the document
   let end = text.length;
   while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
   const s = end === text.length ? text : text.slice(0, end);
-  if (!s) return null;
+  if (!s || /^[ \t\r\n]*$/.test(s)) return null; // empty or whitespace only reads as nothing
 
   const c = new Cursor(s, maxDepth, maxCollection);
   if (!startsWithHeader(s)) {
@@ -1438,6 +1439,7 @@ function decodeDocument(text: string, maxDepth: number, maxCollection: number): 
   while (!c.eof()) {
     c.expect("\n");
     if (Object.keys(map).length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
+    if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32) skipWs(c);
     const key = c.peek() === '"' ? parseQuoted(c) : parseValueToken(c, false); // like Java readRaw: ':' is text
     const row: Record<string, unknown> = {};
     parseFields(c, fields, row, [true], false);
@@ -1447,10 +1449,11 @@ function decodeDocument(text: string, maxDepth: number, maxCollection: number): 
 }
 
 export function* iterDecode(text: string, maxDepth: number = 64): Generator<unknown> {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   let end = text.length;
   while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
   const s = end === text.length ? text : text.slice(0, end);
-  if (!s) return;
+  if (!s || /^[ \t\r\n]*$/.test(s)) return;
 
   const c = new Cursor(s, maxDepth, 100_000_000);
   if (!startsWithHeader(s)) {
@@ -1557,6 +1560,7 @@ export function* iterDecode(text: string, maxDepth: number = 64): Generator<unkn
   // mode 2: keyed
   while (!c.eof()) {
     c.expect("\n");
+    if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32) skipWs(c);
     const key = c.peek() === '"' ? parseQuoted(c) : parseValueToken(c, false); // like Java readRaw: ':' is text
     const row: Record<string, unknown> = {};
     parseFields(c, fields, row, [true], false);
@@ -1606,8 +1610,9 @@ export class DocStreamReader {
 
   private line(raw: string): Record<string, unknown> | null {
     // Only the line ending is removed: spaces at either end are part of keys and values.
-    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    if (!line) return null; // encoders never write a blank row, so this is padding
+    let line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (!this.fields && line.charCodeAt(0) === 0xfeff) line = line.slice(1); // byte-order mark before the header
+    if (!line || (!this.fields && /^[ \t]*$/.test(line))) return null; // encoders never write a blank row, so this is padding
     if (!this.fields) {
       if (line[0] !== "@") throw new Error(`Invalid JDogo header: ${line.slice(0, 80)}`);
       if (/^@(=|\{\}|\[\]|:)/.test(line)) {
@@ -1670,3 +1675,18 @@ export class DocStreamWriter {
 }
 
 const NO_VALUE = Symbol("no value yet");
+
+/** A '{key=value}' object literal: 1.x writes '=' between key and value, 2.x writes ':'. */
+const V1_OBJECT = /\{[^{}:"]*=/;
+
+/** Whether text carries a marker only the 1.x format writes: a '@' header with '|'-separated rows,
+ *  a {key=value} object, or the special headers '@', '@empty[]' and '@nulls[n]'. */
+export function looksV1(text: string): boolean {
+  const s = text.replace(/^[\ufeff \t\r\n]+/, "");
+  if (!s.startsWith("@")) return false;
+  const nl = s.indexOf("\n");
+  const first = (nl < 0 ? s : s.slice(0, nl)).replace(/\r$/, "");
+  const rest = nl < 0 ? "" : s.slice(nl + 1);
+  if (first === "@" || first.startsWith("@empty[]") || first.startsWith("@nulls[")) return true;
+  return rest.includes("|") || V1_OBJECT.test(rest);
+}

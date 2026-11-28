@@ -40,10 +40,11 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.MAX_DEPTH = exports.DocStreamWriter = exports.DocStreamReader = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.providers = exports.context = exports.doc = void 0;
+exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.MAX_DEPTH = exports.looksV1 = exports.DocStreamWriter = exports.DocStreamReader = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.providers = exports.context = exports.doc = void 0;
 exports.encodeReadable = encodeReadable;
 exports.stringify = stringify;
 exports.parse = parse;
+exports.readAuto = readAuto;
 exports.toColumnar = toColumnar;
 __exportStar(require("./compact"), exports);
 __exportStar(require("./typed"), exports);
@@ -64,6 +65,7 @@ Object.defineProperty(exports, "docDecode", { enumerable: true, get: function ()
 Object.defineProperty(exports, "iterDocDecode", { enumerable: true, get: function () { return doc_1.iterDecode; } });
 Object.defineProperty(exports, "DocStreamReader", { enumerable: true, get: function () { return doc_1.DocStreamReader; } });
 Object.defineProperty(exports, "DocStreamWriter", { enumerable: true, get: function () { return doc_1.DocStreamWriter; } });
+Object.defineProperty(exports, "looksV1", { enumerable: true, get: function () { return doc_1.looksV1; } });
 const compact_1 = require("./compact");
 const legible_1 = require("./legible");
 const typed_1 = require("./typed");
@@ -111,20 +113,35 @@ function stringify(obj, mode = "compact") {
  * Parse JDogo text. format "auto" (default) reads typed (!JDOGO/2) and document text, and falls
  * back to the 1.x reader when the text is not a valid document, so older text still parses.
  */
+/** Reads a 2.x document (which includes any JSON) or typed text. Text written by 1.x still loads: when it is
+ *  not a valid document and carries a 1.x marker ('|'-separated rows), the 1.x reader is used. Anything
+ *  else that does not parse throws; it is never turned into made-up values. */
 function parse(text, format = "auto") {
     if (format === "v1")
         return (0, compact_1.compactDecode)(text);
+    if (text.charCodeAt(0) === 0xfeff)
+        text = text.slice(1);
     if (text.trim().startsWith("!JDOGO/2"))
         return (0, typed_1.typedDecode)(text);
     if (format === "doc")
         return (0, doc_2.decode)(text);
     if (format !== "auto")
         throw new Error(`unknown format ${JSON.stringify(format)}: use auto, doc or v1`);
+    return readAuto(text);
+}
+/** The reading rule parse() and the HTTP middleware share. */
+function readAuto(text) {
+    if (text.charCodeAt(0) === 0xfeff)
+        text = text.slice(1);
+    if (text.trim().startsWith("!JDOGO/2"))
+        return (0, typed_1.typedDecode)(text);
     try {
         return (0, doc_2.decode)(text);
     }
-    catch {
-        return (0, compact_1.compactDecode)(text);
+    catch (e) {
+        if ((0, doc_2.looksV1)(text))
+            return (0, compact_1.compactDecode)(text);
+        throw e;
     }
 }
 function toColumnar(text) {

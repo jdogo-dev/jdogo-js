@@ -42,3 +42,6 @@ export declare class DocStreamWriter {
     header(names: string[]): string;
     row(row: Record<string, unknown>): string;
 }
+/** Whether text carries a marker only the 1.x format writes: a '@' header with '|'-separated rows,
+ *  a {key=value} object, or the special headers '@', '@empty[]' and '@nulls[n]'. */
+export declare function looksV1(text: string): boolean;
