@@ -918,7 +918,16 @@ function failRes(error: string): ComputeResult {
   return { ok: false, value: null, matched_rows: 0, row_refs: [], row_refs_capped: false, error };
 }
 
-export function runCompute(expr: string, data: any): ComputeResult {
+export const ROW_REFS_CAP = 1000;
+
+export interface ComputeOptions {
+  /** Fill row_refs with the ID (or else index) of up to 1,000 matching rows. Off by default: finding the ID
+   *  column costs a pass over the data. */
+  withRefs?: boolean;
+}
+
+export function runCompute(expr: string, data: any, options: ComputeOptions = {}): ComputeResult {
+  const withRefs = !!options.withRefs;
   if (!Array.isArray(data)) {
     if (typeof data === "object" && data !== null) {
       data = [data];
@@ -946,11 +955,15 @@ export function runCompute(expr: string, data: any): ComputeResult {
     return failRes(`Parse error: ${msg}`);
   }
 
-  return evaluateQuery(query, data);
+  return evaluateQuery(query, data, withRefs);
 }
 
-function evaluateRatio(r: Ratio, data: any[]): ComputeResult {
-  const num = evaluateQuery(r.num, data);
+function evaluateRatio(r: Ratio, data: any[], withRefs = false): ComputeResult {
+  if (!r.den && !(r.num.agg instanceof Agg && r.num.agg.name === "count")) {
+    // percent(A) divides by the row count, which only makes sense when A counts rows
+    return failRes(`${r.name} of a ${(r.num.agg as Agg).name ?? "group"} needs a denominator, for example ${r.name}(sum(x) where ..., sum(x))`);
+  }
+  const num = evaluateQuery(r.num, data, withRefs);
   if (!num.ok) return num;
   let denValue: any = data.length;
   if (r.den) {
@@ -971,8 +984,8 @@ function evaluateRatio(r: Ratio, data: any[]): ComputeResult {
   );
 }
 
-function evaluateQuery(query: Query, data: any[]): ComputeResult {
-  if (query.agg instanceof Ratio) return evaluateRatio(query.agg, data);
+function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResult {
+  if (query.agg instanceof Ratio) return evaluateRatio(query.agg, data, withRefs);
   try {
     const aggName = query.agg.name;
 
@@ -998,24 +1011,20 @@ function evaluateQuery(query: Query, data: any[]): ComputeResult {
       validatePath(p, data);
     }
 
-    const idCol = findIdColumn(data);
-    const matchingRows: any[] = [];
-    const matchingRefs: any[] = [];
-    for (let i = 0; i < data.length; i++) {
-      const row = data[i];
-      if (!query.cond || evalCond(query.cond, row)) {
-        matchingRows.push(row);
-        if (idCol && typeof row === "object" && row !== null && idCol in row) {
-          matchingRefs.push((row as any)[idCol]);
-        } else {
-          matchingRefs.push(i);
+    const cond = query.cond;
+    const matchingRows: any[] = cond ? data.filter((row) => evalCond(cond, row)) : data;
+    const matchedRows = matchingRows.length;
+    const rowRefs: any[] = [];
+    if (withRefs) {
+      const idCol = findIdColumn(data);
+      for (let i = 0; i < data.length && rowRefs.length < ROW_REFS_CAP; i++) {
+        const row = data[i];
+        if (!cond || evalCond(cond, row)) {
+          rowRefs.push(idCol && typeof row === "object" && row !== null && idCol in row ? (row as any)[idCol] : i);
         }
       }
     }
-
-    const matchedRows = matchingRows.length;
-    const rowRefs = matchingRefs.slice(0, 1000);
-    const rowRefsCapped = matchedRows > 1000;
+    const rowRefsCapped = withRefs && matchedRows > ROW_REFS_CAP;
 
     if (aggName === "count") {
       return successRes(matchedRows, matchedRows, rowRefs, rowRefsCapped);
@@ -1462,4 +1471,110 @@ export function parseComputeAnswer(text?: string | null): string | null {
   }
 
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Independent check
+//
+// A second, deliberately simple evaluator. It shares only the parser with runCompute: conditions and
+// aggregates are recomputed with plain loops over plain top-level fields. Anything it cannot recompute
+// exactly (nested paths, list fields, group-by, values of mixed types) is "not checked", never "passed".
+// ---------------------------------------------------------------------------
+
+class NotCheckable extends Error {}
+
+const isNum = (v: unknown): v is number => typeof v === "number";
+
+function flat(row: any, path: string[] | undefined): any {
+  if (!path || path.length !== 1 || row === null || typeof row !== "object" || Array.isArray(row)) {
+    throw new NotCheckable("nested path");
+  }
+  const v = Object.prototype.hasOwnProperty.call(row, path[0]) ? row[path[0]] : null;
+  if (v !== null && typeof v === "object") throw new NotCheckable("list or object field");
+  return v === undefined ? null : v;
+}
+
+const sameKind = (a: unknown, b: unknown) => typeof a === typeof b;
+
+function holds(c: Cond, row: any): boolean {
+  if (c instanceof And) return holds(c.left, row) && holds(c.right, row);
+  if (c instanceof Or) return holds(c.left, row) || holds(c.right, row);
+  if (c instanceof Not) return !holds(c.inner, row);
+  if (c instanceof IsNull) return flat(row, c.path) === null;
+  if (c instanceof IsNotNull) return flat(row, c.path) !== null;
+  if (c instanceof In) {
+    const v = flat(row, c.path);
+    if (v === null) return false;
+    for (const t of c.values) {
+      if (t !== null && !sameKind(v, t)) throw new NotCheckable("mixed types");
+      if (v === t) return true;
+    }
+    return false;
+  }
+  if (c instanceof Compare) {
+    const v = flat(row, c.path), t = c.value;
+    if (v === null || t === null || t === undefined) {
+      if (c.op === "=") return v === null && (t === null || t === undefined);
+      if (c.op === "!=") return !(v === null && (t === null || t === undefined));
+      return false;
+    }
+    if (!sameKind(v, t) || (typeof v === "boolean" && c.op !== "=" && c.op !== "!=")) throw new NotCheckable("mixed types");
+    switch (c.op) {
+      case "=": return v === t;
+      case "!=": return v !== t;
+      case "<": return v < t;
+      case "<=": return v <= t;
+      case ">": return v > t;
+      case ">=": return v >= t;
+    }
+  }
+  throw new NotCheckable("condition");
+}
+
+function recompute(q: Query, data: any[]): number | null {
+  const agg = q.agg;
+  if (agg instanceof Ratio) {
+    const num = recompute(agg.num, data);
+    const den = agg.den ? recompute(agg.den, data) : data.length;
+    if (!isNum(num) || !isNum(den) || den === 0) throw new NotCheckable("ratio part is not a number");
+    return (num / den) * (agg.percent ? 100 : 1);
+  }
+  if (!(agg instanceof Agg)) throw new NotCheckable("group-by");
+  const cond = q.cond;
+  const rows = cond ? data.filter((r) => holds(cond, r)) : data;
+  if (agg.name === "count") return rows.length;
+  const values = rows.map((r) => flat(r, agg.path)).filter((v) => v !== null);
+  if (agg.name === "count_distinct") return new Set(values.map((v) => `${typeof v}:${v}`)).size;
+  if (values.some((v) => !isNum(v))) throw new NotCheckable("non-numeric values");
+  const nums = values as number[];
+  const total = () => nums.reduce((a, b) => a + b, 0);
+  if (agg.name === "sum") return total();
+  if (nums.length === 0) return null;
+  if (agg.name === "avg") return total() / nums.length;
+  if (agg.name === "min") return nums.reduce((a, b) => (b < a ? b : a));
+  if (agg.name === "max") return nums.reduce((a, b) => (b > a ? b : a));
+  if (agg.name === "median") {
+    const s = [...nums].sort((a, b) => a - b), m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+  throw new NotCheckable(agg.name);
+}
+
+function close(a: number | null, b: number | null): boolean {
+  if (a === null || b === null) return a === null && b === null;
+  return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+}
+
+/** Recomputes expr over data independently of runCompute: "passed", "mismatch: ..." or "not checked: <reason>". */
+export function verifyResult(expr: string, data: unknown, value: unknown): string {
+  let expected: number | null;
+  try {
+    const rows = Array.isArray(data) ? data : data !== null && typeof data === "object" ? [data] : null;
+    if (!rows) return "not checked: data is not a list of records";
+    expected = recompute(parseExpression(expr), rows);
+  } catch (e) {
+    return `not checked: ${e instanceof NotCheckable ? e.message : (e as Error)?.name ?? "error"}`;
+  }
+  if (value !== null && !isNum(value)) return "not checked: non-numeric result";
+  return close(value as number | null, expected) ? "passed" : `mismatch: compute=${value}, recount=${expected}`;
 }

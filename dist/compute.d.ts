@@ -127,8 +127,16 @@ export declare function evalCond(cond: Cond, row: any): boolean;
 export declare function collectAggregateValues(row: any, aggPath: string[], cond?: Cond): any[];
 export declare const MAX_DATASET_ROWS = 1000000;
 export declare function findIdColumn(data: unknown, idColumn?: string): string | null;
-export declare function runCompute(expr: string, data: any): ComputeResult;
+export declare const ROW_REFS_CAP = 1000;
+export interface ComputeOptions {
+    /** Fill row_refs with the ID (or else index) of up to 1,000 matching rows. Off by default: finding the ID
+     *  column costs a pass over the data. */
+    withRefs?: boolean;
+}
+export declare function runCompute(expr: string, data: any, options?: ComputeOptions): ComputeResult;
 export declare function generateSchemaCard(data: any): string;
 export declare function formatComputePrompt(question: string, data: any, view?: "schema" | "full"): string;
 export declare function formatRoutingPrompt(question: string, data: any): string;
 export declare function parseComputeAnswer(text?: string | null): string | null;
+/** Recomputes expr over data independently of runCompute: "passed", "mismatch: ..." or "not checked: <reason>". */
+export declare function verifyResult(expr: string, data: unknown, value: unknown): string;
