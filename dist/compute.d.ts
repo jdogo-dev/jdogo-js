@@ -120,6 +120,7 @@ export declare class Parser {
 }
 export declare function parseExpression(expr: string): Query;
 export declare function isGroupByQuery(expr?: string | null): boolean;
+export declare const MAX_DATASET_ROWS = 1000000;
 export declare function runCompute(expr: string, data: any): ComputeResult;
 export declare function generateSchemaCard(data: any): string;
 export declare function formatComputePrompt(question: string, data: any, view?: "schema" | "full"): string;

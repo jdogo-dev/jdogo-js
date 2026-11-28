@@ -136,4 +136,26 @@ for (const text of ['{"a":1,"b":[true,false,null],"c":{"d":"x, y"}}', '[{"id":1,
   assert.deepStrictEqual(jdogo.docDecode(text), JSON.parse(text), text);
 }
 
+// Security hardening decoder tests
+// 1. Lone surrogate
+const surrogate = jdogo.docDecode('"\\ud800"');
+assert.strictEqual(surrogate, "\ud800");
+
+// 2. \u0000 in strings and keys
+const nullStr = jdogo.docDecode('"\\u0000"');
+assert.strictEqual(nullStr, "\0");
+const nullKey = jdogo.docDecode('{"\\u0000":1}');
+assert.strictEqual(nullKey["\0"], 1);
+
+// 3. 10 MB string
+const bigStr = '"' + "a".repeat(10000000) + '"';
+const decodedBig = jdogo.docDecode(bigStr);
+assert.strictEqual(decodedBig.length, 10000000);
+
+// 4. 64 and 65 levels of nesting
+const d64 = "[".repeat(64) + "1" + "]".repeat(64);
+const d65 = "[".repeat(65) + "1" + "]".repeat(65);
+assert.ok(jdogo.docDecode(d64));
+assert.throws(() => jdogo.docDecode(d65), /depth/i);
+
 console.log("ALL JDogo 2.0 Document Codec TypeScript tests passed!");

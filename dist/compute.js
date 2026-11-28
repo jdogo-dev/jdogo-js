@@ -6,7 +6,7 @@
  * Zero execution of model text (no eval/Function).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.Parser = exports.Query = exports.IsNotNull = exports.IsNull = exports.In = exports.Compare = exports.Not = exports.And = exports.Or = exports.Ratio = exports.GroupBy = exports.Agg = exports.EvalError = exports.ParseError = exports.COMPUTE_ROUTING_INSTRUCTION = exports.COMPUTE_INSTRUCTION = void 0;
+exports.MAX_DATASET_ROWS = exports.Parser = exports.Query = exports.IsNotNull = exports.IsNull = exports.In = exports.Compare = exports.Not = exports.And = exports.Or = exports.Ratio = exports.GroupBy = exports.Agg = exports.EvalError = exports.ParseError = exports.COMPUTE_ROUTING_INSTRUCTION = exports.COMPUTE_INSTRUCTION = void 0;
 exports.isNeedRows = isNeedRows;
 exports.tokenize = tokenize;
 exports.parseExpression = parseExpression;
@@ -890,6 +890,7 @@ function collectAggregateValues(row, aggPath, cond) {
     }
     return getPathValues(row, aggPath);
 }
+exports.MAX_DATASET_ROWS = 1000000;
 function runCompute(expr, data) {
     if (!Array.isArray(data)) {
         if (typeof data === "object" && data !== null) {
@@ -898,6 +899,9 @@ function runCompute(expr, data) {
         else {
             return { ok: false, value: null, error: "Data must be an array of records" };
         }
+    }
+    if (data.length > exports.MAX_DATASET_ROWS) {
+        return { ok: false, value: null, error: "Dataset exceeds maximum limit of 1,000,000 rows" };
     }
     if (typeof expr !== "string" || expr.length > 2000) {
         return { ok: false, value: null, error: "Expression too long" };
