@@ -716,6 +716,11 @@ function encodeWith(v: unknown, o: Opts): string | null {
   return null;
 }
 
+/** One value on one line, readable on its own by decode(); a string that would start a document is quoted. */
+export function encodeValue(v: unknown): string {
+  return writeInline(v, false, true);
+}
+
 export function encode(v: unknown): string {
   const o: Opts = { nest: true, opt: true };
   let best = encodeWith(v, o);
