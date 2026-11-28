@@ -37,6 +37,9 @@ export interface AskResult {
     fallbackUsed: boolean;
     fallbackReason: "need_rows" | "unparseable" | "execution_error" | "group_by_disabled" | null;
     rawReply: string | null;
+    rowRefs?: any[] | null;
+    check?: string | null;
+    matchedRows?: number | null;
 }
 export type AskLlmCallable = (prompt: string) => Promise<any> | any;
 export declare function ask(question: string, data: unknown, llm: AskLlmCallable, options?: {

@@ -30,6 +30,15 @@ for (const v of vectors) {
       } else {
         assert.strictEqual(res.value, expected.value, `[${name}] value mismatch on ${expression}`);
       }
+      if (expected.matched_rows !== undefined) {
+        assert.strictEqual(res.matched_rows, expected.matched_rows, `[${name}] matched_rows mismatch`);
+      }
+      if (expected.row_refs !== undefined) {
+        assert.deepStrictEqual(res.row_refs, expected.row_refs, `[${name}] row_refs mismatch`);
+      }
+      if (expected.row_refs_capped !== undefined) {
+        assert.strictEqual(res.row_refs_capped, expected.row_refs_capped, `[${name}] row_refs_capped mismatch`);
+      }
     } else {
       assert(res.error !== null, `[${name}] expected error on ${expression}`);
       if (expected.error_contains) {

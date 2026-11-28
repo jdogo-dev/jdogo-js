@@ -11,6 +11,9 @@ exports.isNeedRows = isNeedRows;
 exports.tokenize = tokenize;
 exports.parseExpression = parseExpression;
 exports.isGroupByQuery = isGroupByQuery;
+exports.evalCond = evalCond;
+exports.collectAggregateValues = collectAggregateValues;
+exports.findIdColumn = findIdColumn;
 exports.runCompute = runCompute;
 exports.generateSchemaCard = generateSchemaCard;
 exports.formatComputePrompt = formatComputePrompt;
@@ -891,20 +894,66 @@ function collectAggregateValues(row, aggPath, cond) {
     return getPathValues(row, aggPath);
 }
 exports.MAX_DATASET_ROWS = 1000000;
+function findIdColumn(data, idColumn) {
+    if (!Array.isArray(data) || data.length === 0 || typeof data[0] !== "object" || data[0] === null) {
+        if (idColumn !== undefined && idColumn !== null) {
+            throw new Error(`id_column '${idColumn}' not found in data`);
+        }
+        return null;
+    }
+    const row0 = data[0];
+    const cols = Object.keys(row0);
+    if (idColumn !== undefined && idColumn !== null) {
+        if (!cols.includes(idColumn)) {
+            throw new Error(`id_column '${idColumn}' not found in data`);
+        }
+        return idColumn;
+    }
+    for (const c of cols) {
+        const cLower = c.toLowerCase();
+        if (cLower === "id" || cLower.endsWith("_id") || c.endsWith("Id")) {
+            let valid = true;
+            const seen = new Set();
+            for (const row of data) {
+                const v = row[c];
+                if (v === null || v === undefined || v === "" || (typeof v === "number" && isNaN(v))) {
+                    valid = false;
+                    break;
+                }
+                const s = String(v);
+                if (seen.has(s)) {
+                    valid = false;
+                    break;
+                }
+                seen.add(s);
+            }
+            if (valid && seen.size === data.length) {
+                return c;
+            }
+        }
+    }
+    return null;
+}
+function successRes(value, matched_rows, row_refs, row_refs_capped) {
+    return { ok: true, value, matched_rows, row_refs, row_refs_capped, error: null };
+}
+function failRes(error) {
+    return { ok: false, value: null, matched_rows: 0, row_refs: [], row_refs_capped: false, error };
+}
 function runCompute(expr, data) {
     if (!Array.isArray(data)) {
         if (typeof data === "object" && data !== null) {
             data = [data];
         }
         else {
-            return { ok: false, value: null, error: "Data must be an array of records" };
+            return failRes("Data must be an array of records");
         }
     }
     if (data.length > exports.MAX_DATASET_ROWS) {
-        return { ok: false, value: null, error: "Dataset exceeds maximum limit of 1,000,000 rows" };
+        return failRes("Dataset exceeds maximum limit of 1,000,000 rows");
     }
     if (typeof expr !== "string" || expr.length > 2000) {
-        return { ok: false, value: null, error: "Expression too long" };
+        return failRes("Expression too long");
     }
     let query;
     try {
@@ -913,9 +962,9 @@ function runCompute(expr, data) {
     catch (e) {
         const msg = e.message || String(e);
         if (msg === "Expression too long" || msg === "Expression nested too deeply") {
-            return { ok: false, value: null, error: msg };
+            return failRes(msg);
         }
-        return { ok: false, value: null, error: `Parse error: ${msg}` };
+        return failRes(`Parse error: ${msg}`);
     }
     return evaluateQuery(query, data);
 }
@@ -932,12 +981,12 @@ function evaluateRatio(r, data) {
     }
     for (const v of [num.value, denValue]) {
         if (typeof v !== "number")
-            return { ok: false, value: null, error: `${r.name} needs numeric parts, got ${JSON.stringify(v)}` };
+            return failRes(`${r.name} needs numeric parts, got ${JSON.stringify(v)}`);
     }
     if (denValue === 0)
-        return { ok: false, value: null, error: `${r.name}: the denominator is 0` };
+        return failRes(`${r.name}: the denominator is 0`);
     const value = num.value / denValue;
-    return { ok: true, value: r.percent ? value * 100 : value, error: null };
+    return successRes(r.percent ? value * 100 : value, num.matched_rows ?? 0, num.row_refs ?? [], num.row_refs_capped ?? false);
 }
 function evaluateQuery(query, data) {
     if (query.agg instanceof Ratio)
@@ -946,13 +995,13 @@ function evaluateQuery(query, data) {
         const aggName = query.agg.name;
         if (data.length === 0) {
             if (aggName === "count" || aggName === "count_distinct" || aggName === "sum")
-                return { ok: true, value: 0, error: null };
+                return successRes(0, 0, [], false);
             if (["avg", "min", "max", "median"].includes(aggName))
-                return { ok: true, value: null, error: null };
+                return successRes(null, 0, [], false);
             if (query.agg instanceof GroupBy) {
                 const g = query.agg;
                 const many = g.rankAll || g.having !== undefined || (g.limit ?? 1) > 1;
-                return { ok: true, value: many ? [] : null, error: null };
+                return successRes(many ? [] : null, 0, [], false);
             }
         }
         const pathsToValidate = [];
@@ -970,19 +1019,31 @@ function evaluateQuery(query, data) {
         for (const p of pathsToValidate) {
             validatePath(p, data);
         }
+        const idCol = findIdColumn(data);
         const matchingRows = [];
-        for (const row of data) {
+        const matchingRefs = [];
+        for (let i = 0; i < data.length; i++) {
+            const row = data[i];
             if (!query.cond || evalCond(query.cond, row)) {
                 matchingRows.push(row);
+                if (idCol && typeof row === "object" && row !== null && idCol in row) {
+                    matchingRefs.push(row[idCol]);
+                }
+                else {
+                    matchingRefs.push(i);
+                }
             }
         }
+        const matchedRows = matchingRows.length;
+        const rowRefs = matchingRefs.slice(0, 1000);
+        const rowRefsCapped = matchedRows > 1000;
         if (aggName === "count") {
-            return { ok: true, value: matchingRows.length, error: null };
+            return successRes(matchedRows, matchedRows, rowRefs, rowRefsCapped);
         }
         if (aggName === "count_distinct") {
             const aggPath = query.agg.path;
             if (!aggPath) {
-                return { ok: false, value: null, error: "count distinct requires column path" };
+                return failRes("count distinct requires column path");
             }
             const uniqueVals = new Set();
             for (const r of matchingRows) {
@@ -998,7 +1059,7 @@ function evaluateQuery(query, data) {
                     }
                 }
             }
-            return { ok: true, value: uniqueVals.size, error: null };
+            return successRes(uniqueVals.size, matchedRows, rowRefs, rowRefsCapped);
         }
         if (query.agg instanceof GroupBy) {
             const groups = new Map();
@@ -1014,7 +1075,7 @@ function evaluateQuery(query, data) {
                 }
             }
             if (groups.size === 0) {
-                return { ok: true, value: null, error: null };
+                return successRes(null, matchedRows, rowRefs, rowRefsCapped);
             }
             const subAggName = query.agg.agg.name;
             const subAggPath = query.agg.agg.path;
@@ -1033,7 +1094,7 @@ function evaluateQuery(query, data) {
                         for (const v of rowVals) {
                             if (v !== null && v !== undefined) {
                                 if (typeof v !== "number") {
-                                    return { ok: false, value: null, error: `Non-numeric value in ${subAggName}: ${v}` };
+                                    return failRes(`Non-numeric value in ${subAggName}: ${v}`);
                                 }
                                 vals.push(v);
                             }
@@ -1056,11 +1117,11 @@ function evaluateQuery(query, data) {
             const g = query.agg;
             if (g.having) {
                 const [op, bound] = g.having;
-                return { ok: true, value: groupScores.filter((x) => compareValues(x.score, op, bound)).map((x) => x.key), error: null };
+                return successRes(groupScores.filter((x) => compareValues(x.score, op, bound)).map((x) => x.key), matchedRows, rowRefs, rowRefsCapped);
             }
             if (g.rankAll) {
                 const ordered = [...groupScores].sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
-                return { ok: true, value: ordered.map((x) => x.key), error: null };
+                return successRes(ordered.map((x) => x.key), matchedRows, rowRefs, rowRefsCapped);
             }
             if (g.limit !== undefined && g.limit > 1) {
                 const sign = g.order === "top" ? -1 : 1;
@@ -1068,12 +1129,12 @@ function evaluateQuery(query, data) {
                 if (ordered.length > g.limit && Math.abs(ordered[g.limit - 1].score - ordered[g.limit].score) < 1e-9) {
                     const cut = ordered[g.limit - 1].score;
                     const tied = ordered.filter((x) => Math.abs(x.score - cut) < 1e-9).map((x) => String(x.key));
-                    return { ok: false, value: null, error: `Tie at position ${g.limit} between groups: ${tied.join(", ")}` };
+                    return failRes(`Tie at position ${g.limit} between groups: ${tied.join(", ")}`);
                 }
-                return { ok: true, value: ordered.slice(0, g.limit).map((x) => x.key), error: null };
+                return successRes(ordered.slice(0, g.limit).map((x) => x.key), matchedRows, rowRefs, rowRefsCapped);
             }
             if (groupScores.length === 0) {
-                return { ok: true, value: null, error: null };
+                return successRes(null, matchedRows, rowRefs, rowRefsCapped);
             }
             if (query.agg.order === "top") {
                 groupScores.sort((a, b) => b.score - a.score);
@@ -1086,13 +1147,13 @@ function evaluateQuery(query, data) {
             if (tied.length > 1) {
                 tied.sort((a, b) => a.idx - b.idx);
                 const tiedKeysStr = tied.map((g) => String(g.key)).join(", ");
-                return { ok: false, value: null, error: `Tie between groups: ${tiedKeysStr}` };
+                return failRes(`Tie between groups: ${tiedKeysStr}`);
             }
-            return { ok: true, value: groupScores[0].key, error: null };
+            return successRes(groupScores[0].key, matchedRows, rowRefs, rowRefsCapped);
         }
         const aggPath = query.agg.path;
         if (!aggPath) {
-            return { ok: false, value: null, error: `Aggregate '${aggName}' requires path` };
+            return failRes(`Aggregate '${aggName}' requires path`);
         }
         const values = [];
         for (const r of matchingRows) {
@@ -1100,7 +1161,7 @@ function evaluateQuery(query, data) {
             for (const v of vals) {
                 if (v !== null && v !== undefined) {
                     if (typeof v !== "number") {
-                        return { ok: false, value: null, error: `Non-numeric value in ${aggName}: ${v}` };
+                        return failRes(`Non-numeric value in ${aggName}: ${v}`);
                     }
                     values.push(v);
                 }
@@ -1108,35 +1169,35 @@ function evaluateQuery(query, data) {
         }
         if (aggName === "sum") {
             const sumVal = values.length > 0 ? values.reduce((acc, x) => acc + x, 0) : 0;
-            return { ok: true, value: sumVal, error: null };
+            return successRes(sumVal, matchedRows, rowRefs, rowRefsCapped);
         }
         if (aggName === "avg") {
             if (values.length === 0)
-                return { ok: true, value: null, error: null };
+                return successRes(null, matchedRows, rowRefs, rowRefsCapped);
             const avgVal = values.reduce((acc, x) => acc + x, 0) / values.length;
-            return { ok: true, value: avgVal, error: null };
+            return successRes(avgVal, matchedRows, rowRefs, rowRefsCapped);
         }
         if (aggName === "min") {
             if (values.length === 0)
-                return { ok: true, value: null, error: null };
-            return { ok: true, value: Math.min(...values), error: null };
+                return successRes(null, matchedRows, rowRefs, rowRefsCapped);
+            return successRes(Math.min(...values), matchedRows, rowRefs, rowRefsCapped);
         }
         if (aggName === "max") {
             if (values.length === 0)
-                return { ok: true, value: null, error: null };
-            return { ok: true, value: Math.max(...values), error: null };
+                return successRes(null, matchedRows, rowRefs, rowRefsCapped);
+            return successRes(Math.max(...values), matchedRows, rowRefs, rowRefsCapped);
         }
         if (aggName === "median") {
             if (values.length === 0)
-                return { ok: true, value: null, error: null };
+                return successRes(null, matchedRows, rowRefs, rowRefsCapped);
             const ordered = [...values].sort((a, b) => a - b);
             const mid = Math.floor(ordered.length / 2);
-            return { ok: true, value: ordered.length % 2 ? ordered[mid] : (ordered[mid - 1] + ordered[mid]) / 2, error: null };
+            return successRes(ordered.length % 2 ? ordered[mid] : (ordered[mid - 1] + ordered[mid]) / 2, matchedRows, rowRefs, rowRefsCapped);
         }
-        return { ok: false, value: null, error: `Unknown aggregate ${aggName}` };
+        return failRes(`Unknown aggregate ${aggName}`);
     }
     catch (e) {
-        return { ok: false, value: null, error: e.message || String(e) };
+        return failRes(e.message || String(e));
     }
 }
 // ---------------------------------------------------------------------------
