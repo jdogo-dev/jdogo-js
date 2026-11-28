@@ -14,6 +14,8 @@ export * from "./middleware";
 export * from "./adapters";
 export * from "./cli";
 export * as doc from "./doc";
+export * as context from "./context";
+export * as providers from "./providers";
 export { encode as docEncode, decode as docDecode, iterDecode as iterDocDecode, DocStreamReader, DocStreamWriter } from "./doc";
 
 import { compactEncode, compactDecode } from "./compact";

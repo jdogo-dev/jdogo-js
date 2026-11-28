@@ -40,7 +40,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.MAX_DEPTH = exports.DocStreamWriter = exports.DocStreamReader = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.doc = void 0;
+exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.MAX_DEPTH = exports.DocStreamWriter = exports.DocStreamReader = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.providers = exports.context = exports.doc = void 0;
 exports.encodeReadable = encodeReadable;
 exports.stringify = stringify;
 exports.parse = parse;
@@ -56,6 +56,8 @@ __exportStar(require("./middleware"), exports);
 __exportStar(require("./adapters"), exports);
 __exportStar(require("./cli"), exports);
 exports.doc = __importStar(require("./doc"));
+exports.context = __importStar(require("./context"));
+exports.providers = __importStar(require("./providers"));
 var doc_1 = require("./doc");
 Object.defineProperty(exports, "docEncode", { enumerable: true, get: function () { return doc_1.encode; } });
 Object.defineProperty(exports, "docDecode", { enumerable: true, get: function () { return doc_1.decode; } });

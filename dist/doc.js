@@ -8,6 +8,7 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DocStreamWriter = exports.DocStreamReader = void 0;
+exports.encodeValue = encodeValue;
 exports.encode = encode;
 exports.decode = decode;
 exports.iterDecode = iterDecode;
@@ -748,6 +749,10 @@ function encodeWith(v, o) {
         return encodeTable("@=", fields, one, null);
     }
     return null;
+}
+/** One value on one line, readable on its own by decode(); a string that would start a document is quoted. */
+function encodeValue(v) {
+    return writeInline(v, false, true);
 }
 function encode(v) {
     const o = { nest: true, opt: true };

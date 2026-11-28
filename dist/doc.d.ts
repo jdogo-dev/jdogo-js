@@ -5,6 +5,8 @@
  * (objects, arrays, strings, numbers, booleans, null).
  * Matches com.jdogo.core.doc.DocCodec in Java byte-for-byte.
  */
+/** One value on one line, readable on its own by decode(); a string that would start a document is quoted. */
+export declare function encodeValue(v: unknown): string;
 export declare function encode(v: unknown): string;
 /**
  * Decode a JDogo document. Limits match the other SDKs and the spec (depth 64, 100,000 items).
