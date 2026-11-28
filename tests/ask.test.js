@@ -161,6 +161,35 @@ async function runTests() {
     }
   }
 
+  // Test 7: Grounded Compute Row Refs and Check
+  {
+    const dataWithIds = [
+      { id: "USR-101", dept: "Engineering", salary: 150000, active: true },
+      { id: "USR-102", dept: "Engineering", salary: 90000, active: true },
+      { id: "USR-103", dept: "Legal", salary: 180000, active: false },
+      { id: "USR-104", dept: "Sales", salary: 120000, active: true },
+    ];
+    const res = await ask("How many engineers?", dataWithIds, () => 'count where dept = "Engineering"');
+    assert.strictEqual(res.route, "compute");
+    assert.strictEqual(res.answer, 2);
+    assert.strictEqual(res.matchedRows, 2);
+    assert.deepStrictEqual(res.rowRefs, ["USR-101", "USR-102"]);
+    assert.strictEqual(res.check, "passed");
+
+    // Fallback index when no id column exists
+    const dataNoIds = [
+      { dept: "Engineering", salary: 150000 },
+      { dept: "Legal", salary: 180000 },
+      { dept: "Engineering", salary: 90000 },
+    ];
+    const res2 = await ask("How many engineers?", dataNoIds, () => 'count where dept = "Engineering"');
+    assert.strictEqual(res2.route, "compute");
+    assert.strictEqual(res2.answer, 2);
+    assert.strictEqual(res2.matchedRows, 2);
+    assert.deepStrictEqual(res2.rowRefs, [0, 2]);
+    assert.strictEqual(res2.check, "passed");
+  }
+
   console.log("✓ ALL ask() TESTS PASSED IN TYPESCRIPT / JS!");
 }
 

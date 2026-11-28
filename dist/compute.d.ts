@@ -17,6 +17,9 @@ export interface ComputeResult {
     ok: boolean;
     value: any;
     error: string | null;
+    matched_rows?: number;
+    row_refs?: any[];
+    row_refs_capped?: boolean;
 }
 export type AggName = "count" | "count_distinct" | "sum" | "avg" | "min" | "max" | "median";
 export declare class Agg {
@@ -120,7 +123,10 @@ export declare class Parser {
 }
 export declare function parseExpression(expr: string): Query;
 export declare function isGroupByQuery(expr?: string | null): boolean;
+export declare function evalCond(cond: Cond, row: any): boolean;
+export declare function collectAggregateValues(row: any, aggPath: string[], cond?: Cond): any[];
 export declare const MAX_DATASET_ROWS = 1000000;
+export declare function findIdColumn(data: unknown, idColumn?: string): string | null;
 export declare function runCompute(expr: string, data: any): ComputeResult;
 export declare function generateSchemaCard(data: any): string;
 export declare function formatComputePrompt(question: string, data: any, view?: "schema" | "full"): string;
