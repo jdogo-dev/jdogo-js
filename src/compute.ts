@@ -864,6 +864,8 @@ function collectAggregateValues(row: any, aggPath: string[], cond?: Cond): any[]
   return getPathValues(row, aggPath);
 }
 
+export const MAX_DATASET_ROWS = 1000000;
+
 export function runCompute(expr: string, data: any): ComputeResult {
   if (!Array.isArray(data)) {
     if (typeof data === "object" && data !== null) {
@@ -871,6 +873,10 @@ export function runCompute(expr: string, data: any): ComputeResult {
     } else {
       return { ok: false, value: null, error: "Data must be an array of records" };
     }
+  }
+
+  if (data.length > MAX_DATASET_ROWS) {
+    return { ok: false, value: null, error: "Dataset exceeds maximum limit of 1,000,000 rows" };
   }
 
   if (typeof expr !== "string" || expr.length > 2000) {

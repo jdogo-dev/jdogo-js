@@ -51,4 +51,31 @@ for (const v of vectors) {
   passed++;
 }
 
-console.log(`✓ ALL ${passed} COMPUTE VECTORS PASSED IN TYPESCRIPT / JS!`);
+// Compute limits test
+const longExpr = "count where " + new Array(600).fill("active = true").join(" and ");
+assert(longExpr.length > 10000);
+const resLong = runCompute(longExpr, [{ active: true }]);
+assert.strictEqual(resLong.ok, false);
+assert.strictEqual(resLong.error, "Expression too long");
+
+const deepExpr = "count where " + "(".repeat(33) + "active = true" + ")".repeat(33);
+const resDeep = runCompute(deepExpr, [{ active: true }]);
+assert.strictEqual(resDeep.ok, false);
+assert.strictEqual(resDeep.error, "Expression nested too deeply");
+
+const hugeData = new Array(1000001).fill({ active: true });
+const resHuge = runCompute("count", hugeData);
+assert.strictEqual(resHuge.ok, false);
+assert.strictEqual(resHuge.error, "Dataset exceeds maximum limit of 1,000,000 rows");
+
+// A filtered aggregate over 1,000,000 rows finishes within a fixed time (about 0.7 s locally)
+const millionData = Array.from({ length: 1000000 }, (_, i) => ({ active: true, qty: i % 7 }));
+const t0 = Date.now();
+const resMillion = runCompute("sum(qty) where active = true", millionData);
+const elapsed = (Date.now() - t0) / 1000;
+assert.strictEqual(resMillion.ok, true);
+assert.strictEqual(resMillion.value, millionData.reduce((a, r) => a + r.qty, 0));
+assert.ok(elapsed < 5, `1M-row filtered sum took ${elapsed}s`);
+
+console.log(`✓ ALL ${passed} COMPUTE VECTORS AND LIMIT CHECKS PASSED IN TYPESCRIPT / JS!`);
+
