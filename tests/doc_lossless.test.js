@@ -50,7 +50,7 @@ for (const text of ["@a,b\n1", "@a@x;y\n9", "@a@x;y\n-1", "[,]", "[1,]", "{a:}",
   "[".repeat(100000), "@a{".repeat(20000) + "b",
   // verification pass: '@=' without its row, trailing comma in an object, overflow to Infinity, empty names
   "@=val", "@=a=1", "{a:1,}", "{k:x{,}y:z}", "1e707", "[1e400]", "@", "@{}", "@a{}", "@,b\n1,2",
-  "@a+\n1\n+5", "@a+\n1\n0x10", "@a+\n1\n 5", '"\\u+001"', "@a[]?{b}\n[(1);]", "@a[]?{b}\n[;;]", "@a[]?{b}\n[x]",
+  "@a+\n1\n+5", "@a+\n1\n0x10", '"\\u+001"', "@a[]?{b}\n[(1);]", "@a[]?{b}\n[;;]", "@a[]?{b}\n[x]",
   "@a+\n99999999999999999999", "@a+\n9223372036854775807\n1", "@a@x\n" + "1".repeat(12)]) {
   assert.throws(() => docDecode(text), (e) => e.constructor === Error, `should reject: ${text.slice(0, 40)}`);
 }

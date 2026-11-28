@@ -93,10 +93,8 @@ function jeq(a, b) {
 }
 /** Double.toString: plain decimal for 1e-3 <= |d| < 1e7, else d.dddE<exp>. */
 function javaDoubleString(d) {
-    if (Number.isNaN(d))
-        return "NaN";
     if (!Number.isFinite(d))
-        return d > 0 ? "Infinity" : "-Infinity";
+        return "null"; // NaN and Infinity are not JSON numbers: null, as JSON.stringify writes
     if (d === 0)
         return Object.is(d, -0) ? "-0.0" : "0.0";
     const sign = d < 0 ? "-" : "";
@@ -191,8 +189,9 @@ function looksNumeric(s) {
 function unsafeChar(ch, inWrap) {
     return ch.charCodeAt(0) < 0x20 || (inWrap ? UNSAFE_WRAP : UNSAFE_PLAIN).has(ch);
 }
+const edgeSpace = (s) => /^[ \t]|[ \t]$/.test(s);
 function needsQuoteRaw(s, inWrap, prefix) {
-    if (s.length === 0)
+    if (s.length === 0 || edgeSpace(s))
         return true;
     for (const ch of s) {
         if (unsafeChar(ch, inWrap) || (prefix && (ch === "+" || ch === "$" || ch === "^")))
@@ -201,7 +200,7 @@ function needsQuoteRaw(s, inWrap, prefix) {
     return false;
 }
 function needsQuoteValue(s, inWrap, top) {
-    if (s.length === 0)
+    if (s.length === 0 || edgeSpace(s))
         return true;
     if (top && s[0] === "@")
         return true;
@@ -215,7 +214,7 @@ function needsQuoteValue(s, inWrap, top) {
 const writeString = (s, inWrap, top) => (needsQuoteValue(s, inWrap, top) ? quote(s) : s);
 const writeRawString = (s, inWrap) => (needsQuoteRaw(s, inWrap, false) ? quote(s) : s);
 function writeKey(k) {
-    if (k.length === 0)
+    if (k.length === 0 || edgeSpace(k))
         return quote(k);
     for (const ch of k)
         if (ch.charCodeAt(0) < 0x20 || UNSAFE_KEY.has(ch))
@@ -229,7 +228,7 @@ function numToken(n) {
     if (isInt(n))
         return String(n);
     if (!Number.isFinite(n))
-        return quote("null");
+        return "null";
     const s = javaDoubleString(n);
     if (s.startsWith("0."))
         return s.slice(1);
