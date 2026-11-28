@@ -77,8 +77,13 @@ function unsafeChar(ch, inWrap) {
         ch === ";" ||
         (inWrap && (ch === "(" || ch === ")")));
 }
+/** Leading or trailing space or tab: readers ignore whitespace around unquoted text, as JSON does. */
+function edgeSpace(s) {
+    const a = s[0], b = s[s.length - 1];
+    return a === " " || a === "\t" || b === " " || b === "\t";
+}
 function needsQuoteRaw(s, inWrap, prefix) {
-    if (s.length === 0)
+    if (s.length === 0 || edgeSpace(s))
         return true;
     for (let i = 0; i < s.length; i++) {
         const ch = s[i];
@@ -89,7 +94,7 @@ function needsQuoteRaw(s, inWrap, prefix) {
     return false;
 }
 function needsQuoteValue(s, inWrap, top) {
-    if (s.length === 0)
+    if (s.length === 0 || edgeSpace(s))
         return true;
     if (top && s[0] === "@")
         return true;
@@ -150,7 +155,7 @@ function writeString(s, inWrap, top) {
 // '=', '@', '?', '+', '^' and '$' as markers, so a key such as '$schema' has to be quoted.
 const UNSAFE_KEY_CHARS = new Set([",", "[", "]", "{", "}", "(", ")", '"', "\\", ";", "=", ":", "@", "?", "+", "^", "$"]);
 function writeKey(k) {
-    if (k.length === 0)
+    if (k.length === 0 || edgeSpace(k))
         return quote(k);
     for (let i = 0; i < k.length; i++) {
         const ch = k[i];
@@ -860,6 +865,40 @@ function parseQuoted(c) {
  * A bare value runs to the next ',', ']', '}', ';' or line end (and ')' inside a wrap), as in Java:
  * ':' and brackets inside it are text (timestamps, URLs, "key: value").
  */
+/** Whitespace between tokens means nothing, as in JSON: spaces and tabs, and line breaks inside brackets. */
+function skipWs(c, newlines = false) {
+    const s = c.s, n = s.length;
+    let p = c.p;
+    while (p < n) {
+        const ch = s[p];
+        if (ch === " " || ch === "\t" || (newlines && (ch === "\n" || ch === "\r")))
+            p++;
+        else
+            break;
+    }
+    c.p = p;
+}
+/** Without a regex: this runs on every bare token. */
+function trimEnd(t) {
+    let e = t.length;
+    if (e === 0)
+        return t;
+    let ch = t.charCodeAt(e - 1);
+    if (ch !== 32 && ch !== 9)
+        return t;
+    while (e > 0 && ((ch = t.charCodeAt(e - 1)) === 32 || ch === 9))
+        e--;
+    return t.slice(0, e);
+}
+/** Whether the first non-whitespace character is '@', without copying the text. */
+function startsWithHeader(s) {
+    for (let i = 0; i < s.length; i++) {
+        const ch = s.charCodeAt(i);
+        if (ch !== 32 && ch !== 9 && ch !== 10 && ch !== 13)
+            return ch === 64;
+    }
+    return false;
+}
 function parseValueToken(c, inWrap) {
     const start = c.p;
     while (!c.eof()) {
@@ -868,7 +907,10 @@ function parseValueToken(c, inWrap) {
             break;
         c.p++;
     }
-    return c.s.slice(start, c.p);
+    let e = c.p, code;
+    while (e > start && ((code = c.s.charCodeAt(e - 1)) === 32 || code === 9))
+        e--; // trailing spaces are not text
+    return c.s.slice(start, e);
 }
 function parseToken(c, inWrap) {
     const start = c.p;
@@ -888,9 +930,18 @@ function parseToken(c, inWrap) {
         }
         c.p++;
     }
-    return c.s.slice(start, c.p);
+    return trimEnd(c.s.slice(start, c.p));
 }
-function parseValue(c, inWrap) {
+/** One value, with the whitespace around it skipped (line breaks too when newlines, inside brackets). */
+function parseValue(c, inWrap, newlines = false) {
+    if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+        skipWs(c, newlines);
+    const v = parseValueRaw(c, inWrap);
+    if (v !== ABSENT && c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+        skipWs(c, newlines);
+    return v;
+}
+function parseValueRaw(c, inWrap) {
     if (c.eof())
         return ABSENT;
     const ch = c.peek();
@@ -909,15 +960,21 @@ function parseValue(c, inWrap) {
         c.enter();
         c.p++;
         const list = [];
+        if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+            skipWs(c, true);
         while (!c.eof() && c.peek() !== "]") {
             if (list.length >= c.maxCollection)
                 throw new Error("Maximum collection size exceeded");
-            const v = parseValue(c, inWrap);
+            const v = parseValueRaw(c, inWrap); // whitespace before it is already skipped
             if (v === ABSENT)
                 throw c.err("empty array element"); // as Java: never invent a null
             list.push(v);
+            if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+                skipWs(c, true);
             if (!c.eof() && (c.peek() === ";" || c.peek() === ",")) {
                 c.p++;
+                if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+                    skipWs(c, true);
                 if (!c.eof() && c.peek() === "]")
                     throw c.err("empty array element"); // trailing comma, as Java rejects it
                 continue;
@@ -932,23 +989,34 @@ function parseValue(c, inWrap) {
         c.enter();
         c.p++;
         const obj = {};
+        if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+            skipWs(c, true);
         while (!c.eof() && c.peek() !== "}") {
             let key;
-            if (c.peek() === '"')
+            if (c.peek() === '"') {
                 key = parseQuoted(c);
+                if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+                    skipWs(c, true);
+            }
             else {
                 const start = c.p; // as Java: an unquoted key runs to the ':'
                 while (!c.eof() && c.peek() !== ":")
                     c.p++;
-                key = c.s.slice(start, c.p);
+                key = c.s.slice(start, c.p).replace(/[ \t\r\n]+$/, "");
             }
             c.expect(":");
-            const v = parseValue(c, inWrap);
+            if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+                skipWs(c, true);
+            const v = parseValueRaw(c, inWrap);
             if (v === ABSENT)
                 throw c.err("empty object value"); // as Java: never invent a null
             obj[key] = v;
+            if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+                skipWs(c, true);
             if (!c.eof() && c.peek() === ",") {
                 c.p++;
+                if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+                    skipWs(c, true);
                 if (!c.eof() && c.peek() === "}")
                     throw c.err("trailing comma in object"); // as Java
                 continue;
@@ -1000,14 +1068,16 @@ function parseSpecs(c) {
 }
 function parseSpec(c) {
     let name;
+    skipWs(c);
     if (!c.eof() && c.peek() === '"') {
         name = parseQuoted(c);
+        skipWs(c);
     }
     else {
         const start = c.p;
         while (!c.eof() && "{[?=@+^$,}\n\r".indexOf(c.peek()) < 0)
             c.p++;
-        name = c.s.slice(start, c.p);
+        name = trimEnd(c.s.slice(start, c.p));
         if (name.length === 0)
             throw c.err("expected a field name"); // as Java; an empty name must be written as ""
     }
@@ -1092,7 +1162,7 @@ function parseSpec(c) {
                     const start = c.p;
                     while (!c.eof() && stop.indexOf(c.peek()) < 0)
                         c.p++;
-                    val = c.s.slice(start, c.p);
+                    val = trimEnd(c.s.slice(start, c.p));
                 }
                 if (mod === "^")
                     f.prefix = val;
@@ -1120,9 +1190,14 @@ function parseFields(c, fields, target, started, inWrap) {
             target[f.name] = sub;
             continue;
         }
-        if (started[0])
+        if (started[0]) {
+            if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+                skipWs(c);
             c.expect(","); // as Java: every cell after the first needs its ',', so a cut-off row is an error
+        }
         started[0] = true;
+        if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+            skipWs(c);
         if (f.kind === OBJ) {
             if (c.eof() || c.peek() === "," || c.peek() === "\n" || c.peek() === "\r") {
                 // absent
@@ -1202,6 +1277,8 @@ function parseFields(c, fields, target, started, inWrap) {
             }
         }
     }
+    if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+        skipWs(c);
 }
 function parseLeaf(c, f, inWrap) {
     if (f.kind === DICT) {
@@ -1237,16 +1314,21 @@ function parseLeaf(c, f, inWrap) {
         return Number.isSafeInteger(num) ? num : cur;
     }
     if (!inWrap && c.peek() === "^") {
-        const p = c.p;
-        const nextChar = p + 1 < c.s.length ? c.s[p + 1] : "";
-        if (p + 1 >= c.s.length || nextChar === "," || nextChar === "]" || nextChar === "}" || nextChar === ";" || nextChar === "\n" || nextChar === "\r" || (inWrap && nextChar === ")")) {
+        let q = c.p + 1;
+        while (q < c.s.length && (c.s[q] === " " || c.s[q] === "\t"))
+            q++;
+        const nextChar = q < c.s.length ? c.s[q] : "";
+        if (q >= c.s.length || nextChar === "," || nextChar === "]" || nextChar === "}" || nextChar === ";" || nextChar === "\n" || nextChar === "\r" || (inWrap && nextChar === ")")) {
             c.p++;
             return f.prevVal;
         }
     }
-    const v = parseValue(c, inWrap);
-    if (v !== ABSENT)
+    const v = parseValueRaw(c, inWrap); // parseFields has skipped the spaces before the cell
+    if (v !== ABSENT) {
         f.prevVal = v;
+        if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32)
+            skipWs(c);
+    }
     return v;
 }
 /**
@@ -1363,8 +1445,8 @@ function decodeDocument(text, maxDepth, maxCollection) {
     if (!s)
         return null;
     const c = new Cursor(s, maxDepth, maxCollection);
-    if (s[0] !== "@") {
-        const v = parseValue(c, false);
+    if (!startsWithHeader(s)) {
+        const v = parseValue(c, false, true);
         if (v === ABSENT)
             throw c.err("empty value");
         if (!c.eof())
@@ -1455,8 +1537,8 @@ function* iterDecode(text, maxDepth = 64) {
     if (!s)
         return;
     const c = new Cursor(s, maxDepth, 100000000);
-    if (s[0] !== "@") {
-        const v = parseValue(c, false);
+    if (!startsWithHeader(s)) {
+        const v = parseValue(c, false, true);
         if (v === ABSENT)
             throw c.err("empty value");
         if (!c.eof())

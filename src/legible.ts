@@ -86,8 +86,7 @@ function jeq(a: unknown, b: unknown): boolean {
 
 /** Double.toString: plain decimal for 1e-3 <= |d| < 1e7, else d.dddE<exp>. */
 function javaDoubleString(d: number): string {
-  if (Number.isNaN(d)) return "NaN";
-  if (!Number.isFinite(d)) return d > 0 ? "Infinity" : "-Infinity";
+  if (!Number.isFinite(d)) return "null"; // NaN and Infinity are not JSON numbers: null, as JSON.stringify writes
   if (d === 0) return Object.is(d, -0) ? "-0.0" : "0.0";
   const sign = d < 0 ? "-" : "";
   const a = Math.abs(d);
@@ -163,8 +162,10 @@ function unsafeChar(ch: string, inWrap: boolean): boolean {
   return ch.charCodeAt(0) < 0x20 || (inWrap ? UNSAFE_WRAP : UNSAFE_PLAIN).has(ch);
 }
 
+const edgeSpace = (s: string) => /^[ \t]|[ \t]$/.test(s);
+
 function needsQuoteRaw(s: string, inWrap: boolean, prefix: boolean): boolean {
-  if (s.length === 0) return true;
+  if (s.length === 0 || edgeSpace(s)) return true;
   for (const ch of s) {
     if (unsafeChar(ch, inWrap) || (prefix && (ch === "+" || ch === "$" || ch === "^"))) return true;
   }
@@ -172,7 +173,7 @@ function needsQuoteRaw(s: string, inWrap: boolean, prefix: boolean): boolean {
 }
 
 function needsQuoteValue(s: string, inWrap: boolean, top: boolean): boolean {
-  if (s.length === 0) return true;
+  if (s.length === 0 || edgeSpace(s)) return true;
   if (top && s[0] === "@") return true;
   for (const ch of s) if (unsafeChar(ch, inWrap)) return true;
   if (s === "~" || s === "^" || s === "true" || s === "null" || s === "false") return true;
@@ -183,7 +184,7 @@ const writeString = (s: string, inWrap: boolean, top: boolean) => (needsQuoteVal
 const writeRawString = (s: string, inWrap: boolean) => (needsQuoteRaw(s, inWrap, false) ? quote(s) : s);
 
 function writeKey(k: string): string {
-  if (k.length === 0) return quote(k);
+  if (k.length === 0 || edgeSpace(k)) return quote(k);
   for (const ch of k) if (ch.charCodeAt(0) < 0x20 || UNSAFE_KEY.has(ch)) return quote(k);
   return k;
 }
@@ -192,7 +193,7 @@ function writeKey(k: string): string {
 function numToken(n: number): string {
   if (Object.is(n, -0)) return "-0.0";
   if (isInt(n)) return String(n);
-  if (!Number.isFinite(n)) return quote("null");
+  if (!Number.isFinite(n)) return "null";
   const s = javaDoubleString(n);
   if (s.startsWith("0.")) return s.slice(1);
   if (s.startsWith("-0.")) return "-" + s.slice(2);

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "node tests/roundtrip.test.js && node tests/doc.test.js && node tests/doc_lossless.test.js && node tests/streaming.test.js && node tests/vercel.test.js && node tests/conformance.test.js && node tests/cli_ai.test.js && node tests/legible.test.js && node tests/compute_conformance.test.js && node tests/ask.test.js && node tests/adapters.test.js && node tests/context.test.js && node tests/providers.test.js"
+    "test": "node tests/roundtrip.test.js && node tests/doc.test.js && node tests/doc_lossless.test.js && node tests/streaming.test.js && node tests/vercel.test.js && node tests/conformance.test.js && node tests/cli_ai.test.js && node tests/legible.test.js && node tests/compute_conformance.test.js && node tests/ask.test.js && node tests/adapters.test.js && node tests/context.test.js && node tests/providers.test.js && node tests/number_vectors.test.js && node tests/value_vectors.test.js"
   },
   "keywords": [
     "jdogo",
