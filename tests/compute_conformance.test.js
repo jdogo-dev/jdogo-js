@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const assert = require("assert");
-const { runCompute, generateSchemaCard, parseComputeAnswer } = require("../dist");
+const { runCompute, verifyResult, generateSchemaCard, parseComputeAnswer } = require("../dist");
 
 console.log("=== Running Cross-Language Compute Conformance Test (TypeScript / JS) ===");
 
@@ -16,7 +16,7 @@ for (const v of vectors) {
   const { name, type } = v;
   if (type === "eval") {
     const { expression, data, expected } = v;
-    const res = runCompute(expression, data);
+    const res = runCompute(expression, data, { withRefs: !!v.with_refs });
     assert.strictEqual(res.ok, expected.ok, `[${name}] ok mismatch on ${expression}`);
     if (expected.ok) {
       if (expected.value === null) {
@@ -48,6 +48,9 @@ for (const v of vectors) {
         );
       }
     }
+  } else if (type === "check") {
+    const status = verifyResult(v.expression, v.data, v.value);
+    assert.ok(status.startsWith(v.expected.check_status), `[${name}] check gave ${status}`);
   } else if (type === "schema_card") {
     const { data, expected_card } = v;
     const actualCard = generateSchemaCard(data);

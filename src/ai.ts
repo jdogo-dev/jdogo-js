@@ -297,11 +297,7 @@ import {
   COMPUTE_ROUTING_INSTRUCTION,
   isNeedRows,
   isGroupByQuery,
-  parseExpression,
-  evalCond,
-  collectAggregateValues,
-  Ratio,
-  Agg
+  verifyResult
 } from "./compute";
 
 export {
@@ -338,81 +334,8 @@ export interface AskResult {
 }
 
 function verifyComputeResult(expr: string, data: unknown, compVal: any): string {
-  try {
-    const list = Array.isArray(data) ? data : (typeof data === "object" && data !== null ? [data] : []);
-    const query = parseExpression(expr);
-    if (query.agg instanceof Ratio) {
-      const r = query.agg;
-      const numRows = list.filter((row: any) => !r.num.cond || evalCond(r.num.cond, row));
-      const numVal = numRows.length;
-      const denVal = r.den && r.den.cond ? list.filter((row: any) => evalCond(r.den!.cond!, row)).length : list.length;
-      if (denVal === 0) return "mismatch: denominator is 0";
-      const calc = (numVal / denVal) * (r.percent ? 100 : 1);
-      if (typeof compVal === "number" && Math.abs(calc - compVal) < 1e-4) return "passed";
-      return `mismatch: compute=${compVal}, recount=${calc}`;
-    }
-
-    const matching = list.filter((r: any) => !query.cond || evalCond(query.cond, r));
-    const aggName = query.agg.name;
-
-    if (aggName === "count") {
-      const recount = matching.length;
-      if (typeof compVal === "number" && Math.abs(recount - compVal) < 1e-4) return "passed";
-      return `mismatch: compute=${compVal}, recount=${recount}`;
-    }
-
-    const aggObj = query.agg instanceof Agg ? (query.agg as Agg) : null;
-    const path = aggObj && aggObj.path ? aggObj.path : [];
-
-    if (aggName === "count_distinct") {
-      const unique = new Set<string>();
-      for (const r of matching) {
-        for (const v of collectAggregateValues(r, path, query.cond)) {
-          if (v !== null && v !== undefined) unique.add(`${typeof v}:${v}`);
-        }
-      }
-      const recount = unique.size;
-      if (typeof compVal === "number" && Math.abs(recount - compVal) < 1e-4) return "passed";
-      return `mismatch: compute=${compVal}, recount=${recount}`;
-    }
-
-    if (["sum", "avg", "min", "max", "median"].includes(aggName)) {
-      const vals: number[] = [];
-      for (const r of matching) {
-        for (const v of collectAggregateValues(r, path, query.cond)) {
-          if (typeof v === "number") vals.push(v);
-        }
-      }
-      let recount: number | null = null;
-      if (vals.length === 0) {
-        recount = aggName === "sum" ? 0 : null;
-      } else if (aggName === "sum") {
-        recount = vals.reduce((a, b) => a + b, 0);
-      } else if (aggName === "avg") {
-        recount = vals.reduce((a, b) => a + b, 0) / vals.length;
-      } else if (aggName === "min") {
-        recount = Math.min(...vals);
-      } else if (aggName === "max") {
-        recount = Math.max(...vals);
-      } else if (aggName === "median") {
-        const sorted = [...vals].sort((a, b) => a - b);
-        const mid = Math.floor(sorted.length / 2);
-        recount = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-      }
-
-      if (compVal === null && recount === null) return "passed";
-      if (typeof compVal === "number" && typeof recount === "number") {
-        if (Math.abs(compVal - recount) < 1e-4) return "passed";
-        return `mismatch: compute=${compVal}, recount=${recount}`;
-      }
-      if (compVal === recount) return "passed";
-      return `mismatch: compute=${compVal}, recount=${recount}`;
-    }
-
-    return "passed";
-  } catch (e: any) {
-    return `check error: ${e.message || String(e)}`;
-  }
+  // The independent check reported as AskResult.check; see verifyResult in compute.ts
+  return verifyResult(expr, data, compVal);
 }
 
 export type AskLlmCallable = (prompt: string) => Promise<any> | any;
@@ -528,7 +451,7 @@ export async function ask(
     if (!allowGroupBy && isGroupByQuery(expr)) {
       fallbackReason = "group_by_disabled";
     } else {
-      const compRes = runCompute(expr, data);
+      const compRes = runCompute(expr, data, { withRefs: true });
       if (compRes.ok) {
         const chk = verifyComputeResult(expr, data, compRes.value);
         return {
