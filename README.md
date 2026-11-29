@@ -1,8 +1,8 @@
 # JDogo for TypeScript and JavaScript
 
-[![CI](https://github.com/khaledmos3ad/jdogo-js/actions/workflows/ci.yml/badge.svg)](https://github.com/khaledmos3ad/jdogo-js/actions/workflows/ci.yml)
+[![CI](https://github.com/jdogo-dev/jdogo-js/actions/workflows/ci.yml/badge.svg)](https://github.com/jdogo-dev/jdogo-js/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/jdogo.svg)](https://www.npmjs.com/package/jdogo)
-[![Spec](https://img.shields.io/badge/spec-2.1-blue.svg)](https://github.com/khaledmos3ad/jdogo-spec)
+[![Spec](https://img.shields.io/badge/spec-2.1-blue.svg)](https://github.com/jdogo-dev/jdogo-spec)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 
 **JDogo** is a compact, lossless text format for structured data. Sent to a language model, it costs about half the tokens of JSON (−53% on 60 production payloads, measured with o200k), and every value comes back exactly. This is the TypeScript implementation: no runtime dependencies, Node 18+ and browsers, types included.
@@ -76,17 +76,17 @@ Full guide: [jdogo.dev/docs](https://jdogo.dev/docs/).
 
 ## Compatibility
 
-This package implements **JDogo spec 2.1** ([jdogo-spec](https://github.com/khaledmos3ad/jdogo-spec), pinned as the `spec/` submodule). It writes the same bytes as the [Java](https://github.com/khaledmos3ad/jdogo) and [Python](https://github.com/khaledmos3ad/jdogo-python) implementations, checked by the shared fixtures and cross-language fuzzing.
+This package implements **JDogo spec 2.1** ([jdogo-spec](https://github.com/jdogo-dev/jdogo-spec), pinned as the `spec/` submodule). It writes the same bytes as the [Java](https://github.com/jdogo-dev/jdogo-java) and [Python](https://github.com/jdogo-dev/jdogo-python) implementations, checked by the shared fixtures and by the cross-language fuzzing in [jdogo](https://github.com/jdogo-dev/jdogo).
 
 ## Development
 
 ```bash
-git clone --recurse-submodules https://github.com/khaledmos3ad/jdogo-js
+git clone --recurse-submodules https://github.com/jdogo-dev/jdogo-js
 cd jdogo-js
 npm ci && npm run build && npm test
 ```
 
-Contributions are welcome: see [CONTRIBUTING](https://github.com/khaledmos3ad/.github/blob/main/CONTRIBUTING.md). Report security issues privately: see [SECURITY](https://github.com/khaledmos3ad/.github/blob/main/SECURITY.md).
+Contributions are welcome: see [CONTRIBUTING](https://github.com/jdogo-dev/.github/blob/main/CONTRIBUTING.md). Report security issues privately: see [SECURITY](https://github.com/jdogo-dev/.github/blob/main/SECURITY.md).
 
 ## License
 

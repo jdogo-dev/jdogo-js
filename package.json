@@ -39,10 +39,10 @@
   "homepage": "https://jdogo.dev",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/khaledmos3ad/jdogo-js.git"
+    "url": "git+https://github.com/jdogo-dev/jdogo-js.git"
   },
   "bugs": {
-    "url": "https://github.com/khaledmos3ad/jdogo-js/issues"
+    "url": "https://github.com/jdogo-dev/jdogo-js/issues"
   },
   "engines": {
     "node": ">=18"
