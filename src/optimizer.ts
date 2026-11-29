@@ -7,6 +7,7 @@ import { typedEncode, typedDecode } from "./typed";
 import { encode as docEncode, decode as docDecode } from "./doc";
 import { encodeLegibleKeys, instructionFor } from "./legible";
 
+/** Describes the old 1.x pipe format. 2.x text is described by instructionFor(text); the helpers below use it unless mode is "v1". */
 export const JDOGO_LLM_INSTRUCTION =
   "You are processing data formatted using JDogo (an ultra-compact tabular data format). " +
   "Lines starting with '@' denote field column headers separated by commas. " +
@@ -45,11 +46,21 @@ export interface SavingsReport {
   jdogoPayload: string;
 }
 
-export function calculateSavings(jsonData: unknown, mode: "compact" | "typed" = "compact"): SavingsReport {
+type HelperMode = "compact" | "typed" | "v1";
+
+/** The 2.x document for "compact", typed text for "typed", the old pipe format only for "v1". */
+function encodeFor(data: unknown, mode: HelperMode): string {
+  if (mode === "typed") return typedEncode(data);
+  if (mode === "v1") return compactEncode(data);
+  if (mode !== "compact") throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, typed or v1`);
+  return docEncode(data);
+}
+
+export function calculateSavings(jsonData: unknown, mode: HelperMode = "compact"): SavingsReport {
   const jsonStr = typeof jsonData === "string" ? jsonData : JSON.stringify(jsonData);
   const obj = typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
 
-  const jdogoStr = mode === "compact" ? compactEncode(obj) : typedEncode(obj);
+  const jdogoStr = encodeFor(obj, mode);
 
   const encoder = new TextEncoder();
   const jsonBytes = encoder.encode(jsonStr).length;
@@ -78,12 +89,13 @@ export function optimizePrompt(
   data: unknown,
   placeholder: string = "{{data}}",
   includeInstruction: boolean = true,
-  mode: "compact" | "typed" = "compact"
+  mode: HelperMode = "compact"
 ): string {
-  const jdogoStr = mode === "compact" ? compactEncode(data) : typedEncode(data);
+  const jdogoStr = encodeFor(data, mode);
   let formatted = prompt.replace(placeholder, jdogoStr);
-  if (includeInstruction && !formatted.includes(JDOGO_LLM_INSTRUCTION)) {
-    formatted = `${JDOGO_LLM_INSTRUCTION}\n\n${formatted}`;
+  const instr = mode === "v1" ? JDOGO_LLM_INSTRUCTION : instructionFor(jdogoStr);
+  if (includeInstruction && instr && !formatted.includes(instr)) {
+    formatted = `${instr}\n\n${formatted}`;
   }
   return formatted;
 }
