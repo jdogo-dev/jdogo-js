@@ -12,6 +12,7 @@ const compact_1 = require("./compact");
 const typed_1 = require("./typed");
 const doc_1 = require("./doc");
 const legible_1 = require("./legible");
+/** Describes the old 1.x pipe format. 2.x text is described by instructionFor(text); the helpers below use it unless mode is "v1". */
 exports.JDOGO_LLM_INSTRUCTION = "You are processing data formatted using JDogo (an ultra-compact tabular data format). " +
     "Lines starting with '@' denote field column headers separated by commas. " +
     "Subsequent rows contain values separated by '|'. Null values are represented by '~' or 'null'.";
@@ -40,10 +41,20 @@ function estimateTokens(text) {
     }
     return n;
 }
+/** The 2.x document for "compact", typed text for "typed", the old pipe format only for "v1". */
+function encodeFor(data, mode) {
+    if (mode === "typed")
+        return (0, typed_1.typedEncode)(data);
+    if (mode === "v1")
+        return (0, compact_1.compactEncode)(data);
+    if (mode !== "compact")
+        throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, typed or v1`);
+    return (0, doc_1.encode)(data);
+}
 function calculateSavings(jsonData, mode = "compact") {
     const jsonStr = typeof jsonData === "string" ? jsonData : JSON.stringify(jsonData);
     const obj = typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
-    const jdogoStr = mode === "compact" ? (0, compact_1.compactEncode)(obj) : (0, typed_1.typedEncode)(obj);
+    const jdogoStr = encodeFor(obj, mode);
     const encoder = new TextEncoder();
     const jsonBytes = encoder.encode(jsonStr).length;
     const jdogoBytes = encoder.encode(jdogoStr).length;
@@ -63,10 +74,11 @@ function calculateSavings(jsonData, mode = "compact") {
     };
 }
 function optimizePrompt(prompt, data, placeholder = "{{data}}", includeInstruction = true, mode = "compact") {
-    const jdogoStr = mode === "compact" ? (0, compact_1.compactEncode)(data) : (0, typed_1.typedEncode)(data);
+    const jdogoStr = encodeFor(data, mode);
     let formatted = prompt.replace(placeholder, jdogoStr);
-    if (includeInstruction && !formatted.includes(exports.JDOGO_LLM_INSTRUCTION)) {
-        formatted = `${exports.JDOGO_LLM_INSTRUCTION}\n\n${formatted}`;
+    const instr = mode === "v1" ? exports.JDOGO_LLM_INSTRUCTION : (0, legible_1.instructionFor)(jdogoStr);
+    if (includeInstruction && instr && !formatted.includes(instr)) {
+        formatted = `${instr}\n\n${formatted}`;
     }
     return formatted;
 }

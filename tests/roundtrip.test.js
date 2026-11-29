@@ -52,9 +52,14 @@ const savings = jdogo.calculateSavings(testData);
 assert(savings.tokenReductionPct >= 0);
 assert(savings.byteReductionPct > 0);
 
+assert.deepStrictEqual(jdogo.parse(savings.jdogoPayload), testData); // the 2.x document, lossless
+
 const prompt = jdogo.optimizePrompt("Process data: {{data}}", testData);
-assert(prompt.includes(jdogo.JDOGO_LLM_INSTRUCTION));
-assert(prompt.includes("@id,name,score,active"));
+const payload = jdogo.stringify(testData);
+assert(prompt.startsWith(jdogo.instructionFor(payload)), "2.x text gets the 2.x instruction");
+assert(prompt.includes(payload));
+assert(!prompt.includes(jdogo.JDOGO_LLM_INSTRUCTION));
+assert(jdogo.optimizePrompt("Process data: {{data}}", testData, "{{data}}", true, "v1").includes(jdogo.JDOGO_LLM_INSTRUCTION));
 
 // 5. Security constraints (depth, payload size, collection size)
 let deepObj = "leaf";

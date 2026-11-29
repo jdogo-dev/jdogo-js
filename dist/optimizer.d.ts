@@ -1,6 +1,7 @@
 /**
  * AI Prompt and Token Optimizer for JDogo TypeScript SDK.
  */
+/** Describes the old 1.x pipe format. 2.x text is described by instructionFor(text); the helpers below use it unless mode is "v1". */
 export declare const JDOGO_LLM_INSTRUCTION: string;
 /**
  * Token estimate without a tokenizer, within about 15% of o200k on JSON and JDogo.
@@ -19,8 +20,9 @@ export interface SavingsReport {
     measurementMethod: "ESTIMATED_HEURISTIC";
     jdogoPayload: string;
 }
-export declare function calculateSavings(jsonData: unknown, mode?: "compact" | "typed"): SavingsReport;
-export declare function optimizePrompt(prompt: string, data: unknown, placeholder?: string, includeInstruction?: boolean, mode?: "compact" | "typed"): string;
+type HelperMode = "compact" | "typed" | "v1";
+export declare function calculateSavings(jsonData: unknown, mode?: HelperMode): SavingsReport;
+export declare function optimizePrompt(prompt: string, data: unknown, placeholder?: string, includeInstruction?: boolean, mode?: HelperMode): string;
 export interface CandidateFormat {
     format: string;
     tokens: number;
@@ -61,3 +63,4 @@ export declare const REASON_NO_LOSSLESS = "no other format round-trips";
  * reasons as Python's jdogo.optimize and Java's OptimizedPayload.receipt().
  */
 export declare function optimize(data: unknown, options?: OptimizeOptions): OptimizationResult;
+export {};
