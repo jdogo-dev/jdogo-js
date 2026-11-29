@@ -1,108 +1,93 @@
-# JDogo TypeScript / JavaScript SDK
+# JDogo for TypeScript and JavaScript
 
-Ultra-compact, LLM-optimized serialization format and context management SDK for TypeScript and JavaScript.
+[![CI](https://github.com/khaledmos3ad/jdogo-js/actions/workflows/ci.yml/badge.svg)](https://github.com/khaledmos3ad/jdogo-js/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/jdogo.svg)](https://www.npmjs.com/package/jdogo)
+[![Spec](https://img.shields.io/badge/spec-2.1-blue.svg)](https://github.com/khaledmos3ad/jdogo-spec)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 
-Designed for Node.js, browsers, and edge environments (Next.js, Vercel AI SDK, LangChain.js) to reduce LLM token usage and prompt latency by up to 60–75%.
+**JDogo** is a compact, lossless text format for structured data. Sent to a language model, it costs about half the tokens of JSON (−53% on 60 production payloads, measured with o200k), and every value comes back exactly. This is the TypeScript implementation: no runtime dependencies, Node 18+ and browsers, types included.
 
-## Installation
+Website, docs and playground: **[jdogo.dev](https://jdogo.dev)**
+
+## Install
 
 ```bash
 npm install jdogo
 ```
 
----
+## Use
 
-## Universal CLI (`npx jdogo`)
+```typescript
+import { stringify, parse } from "jdogo";
 
-Run the CLI instantly via `npx` or global install:
+const orders = Array.from({ length: 6 }, (_, i) => ({
+  id: 1001 + i, customer: `Customer ${i % 3}`, status: ["shipped", "pending"][i % 2], total: 20 + 5 * i,
+}));
+
+const text = stringify(orders);
+parse(text); // exactly the same value back
+```
+
+```text
+@id+,customer,status,total
+1001,Customer 0,shipped,20
+1,Customer 1,pending,25
+1,Customer 2,shipped,30
+...
+```
+
+The header names each column once; `id+` stores the step between rows instead of each id. Any JSON is also valid JDogo, so `parse` accepts both.
+
+### Send the cheaper format
+
+```typescript
+import { optimize } from "jdogo";
+
+const { text, receipt } = optimize(rows);
+// receipt.chosen: "jdogo" or "json", receipt.reason, receipt.savedTokens (after the instruction)
+```
+
+`optimize()` counts the instruction a model needs to read JDogo and sends JSON when that is cheaper. Token counts are estimated (within about 15% of o200k); pass `{ countTokens }` to use a real tokenizer.
+
+### Exact answers with `ask()`
+
+```typescript
+import { ask } from "jdogo";
+
+const res = await ask("How many orders are pending?", orders, callModel);
+res.answer;     // 3
+res.expression; // count where status = "pending"
+res.rowRefs;    // [1002, 1004, 1006]
+res.check;      // "passed": a second, independent evaluator agrees
+```
+
+### More
+
+| | |
+|---|---|
+| Prompts | `formatQueryPrompt`, `instructionFor` |
+| Agents | `createJDogoTool`, `providers` (OpenAI and Anthropic tool calls) |
+| Web | `jdogoExpressMiddleware`, `jdogoResponse` for Next.js route handlers (`Accept: application/jdogo`) |
+| Streaming | `DocStreamReader`, `DocStreamWriter`, `createJDogoStreamTransformer` (Vercel AI SDK) |
+| Context sync (experimental) | `context`: snapshots, deltas, signed envelopes |
+| CLI | `npx jdogo compact`, `decode`, `cost`, `diff`, `gbnf` |
+
+Full guide: [jdogo.dev/docs](https://jdogo.dev/docs/).
+
+## Compatibility
+
+This package implements **JDogo spec 2.1** ([jdogo-spec](https://github.com/khaledmos3ad/jdogo-spec), pinned as the `spec/` submodule). It writes the same bytes as the [Java](https://github.com/khaledmos3ad/jdogo) and [Python](https://github.com/khaledmos3ad/jdogo-python) implementations, checked by the shared fixtures and cross-language fuzzing.
+
+## Development
 
 ```bash
-# Analyze token savings and projected annual cost reduction:
-npx jdogo stats payload.json
-
-# Compress JSON to JDogo tabular wire format:
-cat payload.json | npx jdogo compact - > payload.jdogo
-
-# Decode JDogo format back to JSON:
-cat payload.jdogo | npx jdogo decode - > payload.json
-
-# Diff two documents:
-npx jdogo diff doc1.json doc2.jdogo
-
-# Generate llama.cpp GBNF grammar for constrained decoding:
-npx jdogo gbnf payload.json -o grammar.gbnf
+git clone --recurse-submodules https://github.com/khaledmos3ad/jdogo-js
+cd jdogo-js
+npm ci && npm run build && npm test
 ```
 
----
+Contributions are welcome: see [CONTRIBUTING](https://github.com/khaledmos3ad/.github/blob/main/CONTRIBUTING.md). Report security issues privately: see [SECURITY](https://github.com/khaledmos3ad/.github/blob/main/SECURITY.md).
 
-## Quick Start
+## License
 
-```typescript
-import { stringify, parse, wrapToolOutput, getSystemPromptHeader } from "jdogo";
-
-// 1. Compact Serialization
-const users = [
-  { id: 1, name: "Alice", role: "admin" },
-  { id: 2, name: "Bob", role: "developer" }
-];
-
-const compactStr = stringify(users);
-console.log(compactStr);
-// Output:
-// @id+,name,role
-// 1,Alice,admin
-// 1,Bob,developer
-
-// 2. Deserialization
-const restored = parse(compactStr);
-
-// 3. AI Agent Tool Output Compression (with token guard):
-const compressedToolOutput = wrapToolOutput(users, 1500);
-```
-
----
-
-## Web Framework Middleware
-
-### Express.js Middleware
-```typescript
-import express from "express";
-import { jdogoExpressMiddleware } from "jdogo";
-
-const app = express();
-// Automatically parses incoming application/jdogo and negotiates Accept: application/jdogo
-app.use(jdogoExpressMiddleware());
-```
-
-### Next.js App Router (Route Handlers)
-```typescript
-import { jdogoResponse } from "jdogo";
-
-export async function GET() {
-  const data = await fetchUsers();
-  return jdogoResponse(data);
-}
-```
-
----
-
-## Streaming Decoders (Vercel AI SDK)
-
-```typescript
-import { createJDogoStreamTransformer } from "jdogo";
-
-const response = await fetch('/api/chat');
-const stream = response.body
-  .pipeThrough(new TextDecoderStream())
-  .pipeThrough(createJDogoStreamTransformer());
-
-for await (const record of stream) {
-  console.log("Streamed record:", record);
-}
-```
-
----
-
-## Zero Runtime Dependencies
-
-The JDogo TypeScript SDK has zero external runtime dependencies and is fully compatible with Node.js 18+, modern browsers, and Cloudflare Workers.
+[Apache-2.0](LICENSE)

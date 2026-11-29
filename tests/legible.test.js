@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const { encodeLegibleKeys, encodeLegibleKeysDense, instructionFor, formatPrompt, docDecode } = require("../dist/index.js");
 
-const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "..", "conformance_encode_vectors.json"), "utf8"));
+const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "conformance_encode_vectors.json"), "utf8"));
 assert.ok(vectors.length >= 200);
 
 // JSON.parse cannot keep 5.0 apart from 5, so vectors that hold such values compare by value.
