@@ -1443,7 +1443,7 @@ function parseComputeAnswer(text) {
         if (!line)
             continue;
         // Strip leading labels
-        line = line.replace(/^(?:expression|query|answer)\s*:\s*/i, "").trim();
+        line = line.replace(/^(?:expression|query|answer|compute)\s*:\s*/i, "").trim();
         // Strip surrounding backticks if present
         if (line.startsWith("`") && line.endsWith("`") && line.length >= 2) {
             line = line.slice(1, -1).trim();

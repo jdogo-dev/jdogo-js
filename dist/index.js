@@ -40,7 +40,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.MAX_DEPTH = exports.looksV1 = exports.DocStreamWriter = exports.DocStreamReader = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.providers = exports.context = exports.doc = void 0;
+exports.isPlainTable = exports.formatPrompt = exports.instructionFor = exports.encodeLegibleKeysDense = exports.encodeLegibleKeys = exports.legible = exports.JDogo = exports.decode = exports.encode = exports.MAX_DEPTH = exports.looksV1 = exports.DocStreamWriter = exports.DocStreamReader = exports.iterDocDecode = exports.docDecode = exports.docEncode = exports.providers = exports.context = exports.doc = void 0;
 exports.encodeReadable = encodeReadable;
 exports.stringify = stringify;
 exports.parse = parse;
@@ -160,9 +160,13 @@ function toColumnar(text) {
     }
     return res;
 }
+const encode = (obj, mode = "compact") => stringify(obj, mode);
+exports.encode = encode;
+const decode = (text, format = "auto") => parse(text, format);
+exports.decode = decode;
 exports.JDogo = {
-    encode: (obj, mode = "compact") => stringify(obj, mode),
-    decode: (text) => parse(text),
+    encode: exports.encode,
+    decode: exports.decode,
     toColumnar,
     stringify,
     parse

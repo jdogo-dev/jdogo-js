@@ -108,9 +108,12 @@ export function toColumnar(text: string): Record<string, unknown[]> {
   return res;
 }
 
+export const encode = (obj: unknown, mode: StringifyMode = "compact"): string => stringify(obj, mode);
+export const decode = (text: string, format: "auto" | "doc" | "v1" = "auto"): unknown => parse(text, format);
+
 export const JDogo = {
-  encode: (obj: unknown, mode: StringifyMode = "compact"): string => stringify(obj, mode),
-  decode: (text: string): unknown => parse(text),
+  encode,
+  decode,
   toColumnar,
   stringify,
   parse
