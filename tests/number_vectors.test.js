@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { docEncode, docDecode } = require("../dist/index.js");
 
-const V = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "..", "number_vectors.json"), "utf8"));
+const V = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "number_vectors.json"), "utf8"));
 const special = (v) => {
   if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && "$num" in v) return Number(v.$num);
   if (Array.isArray(v)) return v.map(special);

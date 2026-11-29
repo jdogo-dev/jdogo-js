@@ -40,7 +40,7 @@ assert.strictEqual(optimize(Array(30).fill({ id: 1, city: "Berlin" }), { mode: "
 assert.throws(() => optimize(rows, { mode: "v1" }), /unknown mode/);
 
 // Shared vectors: same choice and reason as Java and Python unless near the line; counts within 25%
-const vectors = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../optimizer_receipt_vectors.json"), "utf8"));
+const vectors = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../spec/fixtures/optimizer_receipt_vectors.json"), "utf8"));
 for (const tc of vectors.cases) {
   const r = optimize(tc.data);
   assert.deepStrictEqual(parse(r.text), tc.data, `${tc.name}: text does not decode back to the data`);

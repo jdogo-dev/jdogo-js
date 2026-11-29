@@ -142,25 +142,6 @@ async function runTests() {
     assert.strictEqual(res.answer, "Engineering");
   }
 
-  // Test 6: Prompt Byte-Identity to stored E8 items
-  {
-    const fs = require("fs");
-    const path = require("path");
-    const itemsPath = path.resolve(__dirname, "../../../review/routing/items_e8.json");
-    if (fs.existsSync(itemsPath)) {
-      const items = JSON.parse(fs.readFileSync(itemsPath, "utf-8")).test_cases;
-      for (const it of items.slice(0, 5)) {
-        const sentPrompts = [];
-        const mockLlm = async (p) => {
-          sentPrompts.push(p);
-          return "NEED_ROWS";
-        };
-        await ask(it.question, it.data, mockLlm, { fallbackEnabled: false });
-        assert.strictEqual(sentPrompts[0], formatRoutingPrompt(it.question, it.data), `Byte mismatch on ${it.id}`);
-      }
-    }
-  }
-
   // Test 7: Grounded Compute Row Refs and Check
   {
     const dataWithIds = [

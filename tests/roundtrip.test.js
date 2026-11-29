@@ -86,7 +86,7 @@ assert.deepStrictEqual(jdogo.parse(jdogo.stringify(deep64)), deep64);
 assert.throws(() => jdogo.stringify([deep64]), /Maximum recursion depth exceeded/);
 assert.throws(() => jdogo.stringify({}, "nope"), /unknown mode/);
 assert.throws(() => jdogo.parse("@id,n\n1|a", "doc"));
-const vectors = require("../../../conformance_encode_vectors.json");
+const vectors = require("../spec/fixtures/conformance_encode_vectors.json");
 let exact = 0;
 for (const v of vectors) {
   if (!v.js_exact) continue;

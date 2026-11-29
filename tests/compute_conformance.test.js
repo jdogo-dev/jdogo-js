@@ -5,7 +5,7 @@ const { runCompute, verifyResult, generateSchemaCard, parseComputeAnswer } = req
 
 console.log("=== Running Cross-Language Compute Conformance Test (TypeScript / JS) ===");
 
-const vectorsPath = path.resolve(__dirname, "../../../compute_vectors.json");
+const vectorsPath = path.resolve(__dirname, "../spec/fixtures/compute_vectors.json");
 assert(fs.existsSync(vectorsPath), "compute_vectors.json must exist");
 const vectors = JSON.parse(fs.readFileSync(vectorsPath, "utf-8"));
 

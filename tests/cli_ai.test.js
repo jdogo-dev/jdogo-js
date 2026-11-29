@@ -94,7 +94,7 @@ assert(encodeLegibleKeys(people) !== encodeLegibleKeys(people, qQuoted), "Must d
 assert.strictEqual(formatQueryPrompt(qQuoted, people, { grounded: false }), formatPrompt(people, qQuoted));
 
 // Fix 3: Cross-language shared grounding vectors byte-for-byte conformance
-const vectorsPath = path.resolve(__dirname, "../../../grounding_vectors.json");
+const vectorsPath = path.resolve(__dirname, "../spec/fixtures/grounding_vectors.json");
 assert(fs.existsSync(vectorsPath), "grounding_vectors.json must exist");
 const groundingVectors = JSON.parse(fs.readFileSync(vectorsPath, "utf-8"));
 assert(groundingVectors.length > 0, "vectors must not be empty");

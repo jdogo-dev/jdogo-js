@@ -7,7 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const { docEncode, docDecode, encodeReadable } = require("../dist/index.js");
 
-const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "..", "conformance_encode_vectors.json"), "utf8"));
+const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "conformance_encode_vectors.json"), "utf8"));
 assert.ok(vectors.length >= 200);
 const exact = (v) => JSON.stringify(v, (k, x) => (typeof x === "bigint" ? Number(x) : x));
 const loose = (v) => JSON.stringify(v, (k, x) => (typeof x === "bigint" ? Number(x) : x && typeof x === "object" && !Array.isArray(x)

@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const { doc } = require("../dist/index.js");
 
-const V = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "..", "value_vectors.json"), "utf8"));
+const V = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "value_vectors.json"), "utf8"));
 for (const c of V.standalone) {
   assert.strictEqual(doc.encodeValue(c.value), c.standalone, c.name);
   assert.deepStrictEqual(doc.decode(c.standalone), c.value, c.name);
