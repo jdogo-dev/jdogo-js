@@ -1448,7 +1448,7 @@ export function parseComputeAnswer(text?: string | null): string | null {
     if (!line) continue;
 
     // Strip leading labels
-    line = line.replace(/^(?:expression|query|answer)\s*:\s*/i, "").trim();
+    line = line.replace(/^(?:expression|query|answer|compute)\s*:\s*/i, "").trim();
 
     // Strip surrounding backticks if present
     if (line.startsWith("`") && line.endsWith("`") && line.length >= 2) {

@@ -22,6 +22,7 @@
   "author": "JDogo Project",
   "license": "Apache-2.0",
   "devDependencies": {
-    "typescript": "^5.0.0"
+    "typescript": "^5.0.0",
+    "@cyclonedx/cyclonedx-npm": "^1.19.0"
   }
 }

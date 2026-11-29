@@ -41,9 +41,11 @@ export declare function parse(text: string, format?: "auto" | "doc" | "v1"): unk
 /** The reading rule parse() and the HTTP middleware share. */
 export declare function readAuto(text: string): unknown;
 export declare function toColumnar(text: string): Record<string, unknown[]>;
+export declare const encode: (obj: unknown, mode?: StringifyMode) => string;
+export declare const decode: (text: string, format?: "auto" | "doc" | "v1") => unknown;
 export declare const JDogo: {
     encode: (obj: unknown, mode?: StringifyMode) => string;
-    decode: (text: string) => unknown;
+    decode: (text: string, format?: "auto" | "doc" | "v1") => unknown;
     toColumnar: typeof toColumnar;
     stringify: typeof stringify;
     parse: typeof parse;
