@@ -48,4 +48,12 @@ jobs:
       - name: Package contents
         run: npm pack --dry-run
       - name: Publish
-        run: npm publish --access public
+        run: |
+          # A version published by hand (npm needs the package to exist before a trusted
+          # publisher can be added, so the first release is manual) is not published again.
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm view "jdogo@$VERSION" version >/dev/null 2>&1; then
+            echo "jdogo@$VERSION is already on npm; nothing to publish."
+          else
+            npm publish --access public
+          fi
