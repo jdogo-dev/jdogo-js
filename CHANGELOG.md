@@ -4,6 +4,8 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 
 ## [Unreleased]
 
+- **`onReceipt(listener)`** calls `listener(receipt)` after every `optimize()`, for logging and metrics; it returns a function that removes the listener. Each listener gets its own copy, and a listener that throws is reported with `console.warn` instead of breaking `optimize()`. See [Logging and monitoring](https://jdogo.dev/docs/monitoring).
+
 ## [2.1.1] - 2026-12-01
 
 - **The CLI stops quietly when its output pipe closes.** `jdogo compact big.json | head` crashed with an unhandled `EPIPE` error; it now exits with 0.
