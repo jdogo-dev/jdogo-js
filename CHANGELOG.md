@@ -4,6 +4,13 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-01
+
+- **The CLI stops quietly when its output pipe closes.** `jdogo compact big.json | head` crashed with an unhandled `EPIPE` error; it now exits with 0.
+- **One version number.** The version lives only in `package.json`; `jdogo --version` reads it from there.
+- **A new README**, which is also the npm page: why JDogo with the measured results, a quick start, the full API at a glance, and links to the docs on jdogo.dev. It listed a `cost` command that does not exist; the commands are `compact`, `decode`, `schemacard`, `eval`, `stats`, `diff` and `gbnf`.
+- **Releases publish from GitHub Actions** through npm trusted publishing, with no stored token; re-running a release skips a version already on npm.
+
 ## [2.1.0] - 2026-12-01
 Implements spec 2.1.
 - `optimize()`: sends JDogo or JSON, whichever costs fewer tokens once the model's instruction is counted, never a lossy format; returns a receipt. `estimateTokens` stays within about 15% of o200k; pass `{ countTokens }` for exact counts.

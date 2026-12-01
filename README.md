@@ -1,13 +1,33 @@
 # JDogo for TypeScript and JavaScript
 
-[![CI](https://github.com/jdogo-dev/jdogo-js/actions/workflows/ci.yml/badge.svg)](https://github.com/jdogo-dev/jdogo-js/actions/workflows/ci.yml)
+**Half the tokens. Every value back.**
+
 [![npm](https://img.shields.io/npm/v/jdogo.svg)](https://www.npmjs.com/package/jdogo)
-[![Spec](https://img.shields.io/badge/spec-2.1-blue.svg)](https://github.com/jdogo-dev/jdogo-spec)
-[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
+[![Types](https://img.shields.io/badge/types-included-blue.svg)](https://www.npmjs.com/package/jdogo)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+[![Docs](https://img.shields.io/badge/docs-jdogo.dev-orange.svg)](https://jdogo.dev/docs/)
 
-**JDogo** is a compact, lossless text format for structured data. Sent to a language model, it costs about half the tokens of JSON (−53% on 60 production payloads, measured with o200k), and every value comes back exactly. This is the TypeScript implementation: no runtime dependencies, Node 18+ and browsers, types included.
+JDogo is a compact, lossless text format for structured data, built for language models. It writes your rows as a table, each key once, so a model reads about **half the tokens of JSON**, and `parse()` gives you back **exactly** the value you sent: same types, same numbers, same keys.
 
-Website, docs and playground: **[jdogo.dev](https://jdogo.dev)**
+```typescript
+import { stringify, parse } from "jdogo";
+
+const text = stringify(rows);   // send this to the model
+parse(text);                    // every value back, exactly
+```
+
+No runtime dependencies. Node 18 and newer, browsers and bundlers, type definitions included. **[Try it on your own data in the playground →](https://jdogo.dev/playground)**
+
+## Why JDogo
+
+| | Measured |
+|---|---|
+| **Fewer tokens** | −53% prompt tokens against JSON, −30% against TOON, on 60 production payloads (o200k tokenizer) |
+| **Lossless** | 200 of 200 round trips exact, including the torture cases (TOON: 192, Avro: 161) |
+| **Exact answers** | 150 of 150 counting questions right with `ask()`, against 74 when the model reads the rows itself |
+| **Safe to adopt** | Any JSON is valid JDogo, so `parse` accepts both and you can switch one service at a time |
+
+How each number was measured: [jdogo.dev/benchmarks](https://jdogo.dev/benchmarks).
 
 ## Install
 
@@ -15,7 +35,7 @@ Website, docs and playground: **[jdogo.dev](https://jdogo.dev)**
 npm install jdogo
 ```
 
-## Use
+## Quick start
 
 ```typescript
 import { stringify, parse } from "jdogo";
@@ -25,7 +45,8 @@ const orders = Array.from({ length: 6 }, (_, i) => ({
 }));
 
 const text = stringify(orders);
-parse(text); // exactly the same value back
+console.log(text);
+parse(text); // deep-equals orders
 ```
 
 ```text
@@ -33,50 +54,79 @@ parse(text); // exactly the same value back
 1001,Customer 0,shipped,20
 1,Customer 1,pending,25
 1,Customer 2,shipped,30
-...
+1,Customer 0,pending,35
+1,Customer 1,shipped,40
+1,Customer 2,pending,45
 ```
 
-The header names each column once; `id+` stores the step between rows instead of each id. Any JSON is also valid JDogo, so `parse` accepts both.
+The header names each column once. `id+` stores the step between rows instead of every id. CommonJS works too: `const { stringify, parse } = require("jdogo")`.
 
-### Send the cheaper format
+### Send whichever format is cheaper
 
 ```typescript
 import { optimize } from "jdogo";
 
 const { text, receipt } = optimize(rows);
-// receipt.chosen: "jdogo" or "json", receipt.reason, receipt.savedTokens (after the instruction)
+receipt.chosen;        // "jdogo" (or "json" when that is cheaper)
+receipt.savedPercent;  // 58.7
 ```
 
-`optimize()` counts the instruction a model needs to read JDogo and sends JSON when that is cheaper. Token counts are estimated (within about 15% of o200k); pass `{ countTokens }` to use a real tokenizer.
+`optimize()` counts the short instruction a model needs to read JDogo, and sends plain JSON when that is cheaper (for a row or two). It never sends a format that does not decode back to your data, and the receipt shows every measurement. Token counts are estimated (within about 15% of o200k); pass `{ countTokens }` to use a real tokenizer.
 
 ### Exact answers with `ask()`
+
+Models are good at understanding a question and bad at counting rows. `ask()` splits the work: the model writes a short expression, and JDogo computes the answer locally over every row.
 
 ```typescript
 import { ask } from "jdogo";
 
 const res = await ask("How many orders are pending?", orders, callModel);
+
 res.answer;     // 3
 res.expression; // count where status = "pending"
-res.rowRefs;    // [1002, 1004, 1006]
+res.rowRefs;    // [1002, 1004, 1006]  the rows behind the answer
 res.check;      // "passed": a second, independent evaluator agrees
 ```
 
-### More
+`callModel` is any async function that takes a prompt and returns the model's text: OpenAI, Anthropic, the Vercel AI SDK, a local model.
 
-| | |
+## What's included
+
+| Area | API |
 |---|---|
-| Prompts | `formatQueryPrompt`, `instructionFor` |
+| Encode and decode | `stringify`, `parse` |
+| Prompts | `optimize`, `formatQueryPrompt`, `instructionFor` |
+| Grounded answers | `ask` |
 | Agents | `createJDogoTool`, `providers` (OpenAI and Anthropic tool calls) |
 | Web | `jdogoExpressMiddleware`, `jdogoResponse` for Next.js route handlers (`Accept: application/jdogo`) |
 | Streaming | `DocStreamReader`, `DocStreamWriter`, `createJDogoStreamTransformer` (Vercel AI SDK) |
-| Context sync (experimental) | `context`: snapshots, deltas, signed envelopes |
-| CLI | `npx jdogo compact`, `decode`, `cost`, `diff`, `gbnf` |
+| Context sync (experimental) | `context`: versioned snapshots, deltas, HMAC-signed envelopes |
 
-Full guide: [jdogo.dev/docs](https://jdogo.dev/docs/).
+### Command line
 
-## Compatibility
+```bash
+npx jdogo compact data.json      # JSON to JDogo
+npx jdogo decode data.jdogo      # JDogo to JSON
+npx jdogo stats data.json        # token savings against JSON
+npx jdogo --help                 # also: schemacard, eval, diff, gbnf
+```
 
-This package implements **JDogo spec 2.1** ([jdogo-spec](https://github.com/jdogo-dev/jdogo-spec), pinned as the `spec/` submodule). It writes the same bytes as the [Java](https://github.com/jdogo-dev/jdogo-java) and [Python](https://github.com/jdogo-dev/jdogo-python) implementations, checked by the shared fixtures and by the cross-language fuzzing in [jdogo](https://github.com/jdogo-dev/jdogo).
+## One format, three languages
+
+This package implements **JDogo spec 2.1**. It writes the same bytes as the Java and Python implementations, which is checked on every change by shared conformance fixtures and cross-language fuzzing.
+
+| Language | Package |
+|---|---|
+| TypeScript / JavaScript | `npm install jdogo` |
+| Python | `pip install jdogo` |
+| Java 17+ | `dev.jdogo:jdogo-core` (Maven Central, coming soon) |
+
+## Learn more
+
+- [Documentation](https://jdogo.dev/docs/): the format, prompts, `ask()`, agents and MCP, streaming
+- [Playground](https://jdogo.dev/playground): encode your own data and compare the tokens
+- [Benchmarks](https://jdogo.dev/benchmarks): every case, format and measurement
+- [Release notes](https://jdogo.dev/docs/release-notes)
 
 ## Development
 
@@ -86,8 +136,8 @@ cd jdogo-js
 npm ci && npm run build && npm test
 ```
 
-Contributions are welcome: see [CONTRIBUTING](https://github.com/jdogo-dev/.github/blob/main/CONTRIBUTING.md). Report security issues privately: see [SECURITY](https://github.com/jdogo-dev/.github/blob/main/SECURITY.md).
+Contributions are welcome: see [CONTRIBUTING](https://github.com/jdogo-dev/.github/blob/main/CONTRIBUTING.md). Please report security issues privately, as described in [SECURITY](https://github.com/jdogo-dev/.github/blob/main/SECURITY.md).
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
