@@ -109,7 +109,7 @@ res.check;      // "passed": a second, independent evaluator agrees
 | Area | API |
 |---|---|
 | Encode and decode | `stringify`, `parse` |
-| Prompts | `optimize`, `formatQueryPrompt`, `instructionFor` |
+| Prompts | `optimize`, `onReceipt` (log or export every receipt), `formatQueryPrompt`, `instructionFor` |
 | Grounded answers | `ask` |
 | Agents | `createJDogoTool`, `providers` (OpenAI and Anthropic tool calls) |
 | Web | `jdogoExpressMiddleware`, `jdogoResponse` for Next.js route handlers (`Accept: application/jdogo`) |
