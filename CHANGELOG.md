@@ -4,7 +4,7 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 
 ## [Unreleased]
 
-## [2.1.0] - 2026-11-29
+## [2.1.0] - 2026-12-01
 Implements spec 2.1.
 - `optimize()`: sends JDogo or JSON, whichever costs fewer tokens once the model's instruction is counted, never a lossy format; returns a receipt. `estimateTokens` stays within about 15% of o200k; pass `{ countTokens }` for exact counts.
 - `ask()` returns the expression, the rows it used (`rowRefs`) and an independent `check`; `runCompute(expr, data, { withRefs: true })` and `verifyResult` for direct use.
