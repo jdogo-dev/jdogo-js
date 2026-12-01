@@ -15,7 +15,8 @@ import { encodeLegibleKeys } from "./legible";
 import { estimateTokens } from "./optimizer";
 import { generateSchemaCard, runCompute } from "./compute";
 
-export const CLI_VERSION = "2.1.0";
+// One version, in package.json (dist/cli.js sits one level below it).
+export const CLI_VERSION: string = require("../package.json").version;
 
 function readInput(filePath?: string): string {
   if (!filePath || filePath === "-") {
