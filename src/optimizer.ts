@@ -158,6 +158,37 @@ const now = (): number => (typeof performance !== "undefined" && performance.now
  * JDogo reader also accepts. JDogo is only offered if it decodes back to the data. Same fields and
  * reasons as Python's jdogo.optimize and Java's OptimizedPayload.receipt().
  */
+declare const console: { warn: (...args: unknown[]) => void };
+
+const receiptListeners: Array<(receipt: OptimizationReceipt) => void> = [];
+
+/**
+ * Call `listener(receipt)` after every `optimize()`, for logging and metrics.
+ * Returns a function that removes the listener. Each listener gets its own copy of the receipt.
+ * A listener that throws is reported with `console.warn` and never breaks `optimize()`.
+ *
+ *     const stop = onReceipt((r) => metrics.add(r.savedTokens, { chosen: r.chosen }));
+ */
+export function onReceipt(listener: (receipt: OptimizationReceipt) => void): () => void {
+  if (typeof listener !== "function") throw new TypeError("onReceipt needs a function");
+  receiptListeners.push(listener);
+  return () => {
+    const i = receiptListeners.indexOf(listener);
+    if (i >= 0) receiptListeners.splice(i, 1);
+  };
+}
+
+function notifyReceipt(receipt: OptimizationReceipt): void {
+  for (const listener of receiptListeners.slice()) {
+    try {
+      listener(JSON.parse(JSON.stringify(receipt)));
+    } catch (err) {
+      // A monitoring hook must never break the call it observes.
+      console.warn("jdogo receipt listener threw:", err);
+    }
+  }
+}
+
 export function optimize(data: unknown, options: OptimizeOptions = {}): OptimizationResult {
   const mode = options.mode ?? "compact";
   if (mode !== "compact" && mode !== "readable" && mode !== "typed") {
@@ -209,7 +240,7 @@ export function optimize(data: unknown, options: OptimizeOptions = {}): Optimiza
   }
 
   const saved = chosen === "json" ? 0 : jsonTokens - jdogoTokens - instructionTokens;
-  return {
+  const result: OptimizationResult = {
     text: chosen === "json" ? jsonText : (jdogoText as string),
     receipt: {
       chosen,
@@ -223,4 +254,6 @@ export function optimize(data: unknown, options: OptimizeOptions = {}): Optimiza
       encodeMs: Math.round((chosen === "json" ? jsonMs : jdogoMs) * 100) / 100,
     },
   };
+  if (receiptListeners.length) notifyReceipt(result.receipt);
+  return result;
 }
