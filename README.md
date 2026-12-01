@@ -133,7 +133,7 @@ This package implements **JDogo spec 2.1**. It writes the same bytes as the Java
 |---|---|
 | TypeScript / JavaScript | `npm install jdogo` |
 | Python | `pip install jdogo` |
-| Java 17+ | `dev.jdogo:jdogo-core` (Maven Central, coming soon) |
+| Java 17+ | `dev.jdogo:jdogo-core` on [Maven Central](https://central.sonatype.com/artifact/dev.jdogo/jdogo-core) |
 
 ## Learn more
 
