@@ -6,3 +6,8 @@ useDefault = true
 [[allowlists]]
 description = "Build output, dependencies and the spec fixtures (test data, no credentials)"
 paths = ['''(^|/)(dist|node_modules|coverage)/''', '''^spec/''']
+
+[[allowlists]]
+description = "Fixed HMAC test key in the context-envelope tests (a test vector, not a credential)"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)tests/context\.test\.js$''']
