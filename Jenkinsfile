@@ -1,10 +1,7 @@
-// jdogo-js: test, build and (on a release tag, when asked) publish to npm.
+// jdogo-js: test and build. Publishing to npm is done by .github/workflows/release.yml on a vX.Y.Z tag.
 //
 // Jenkins runs in Docker with the host's Docker socket, like the other kernel-gate pipelines: each tool
 // runs in its own pinned container against the job's workspace on the host.
-//
-// Credentials (Jenkins > Credentials):
-//   npm-publish-token   Secret text: an npm granular access token with publish rights on "jdogo"
 pipeline {
   agent any
 
@@ -13,10 +10,6 @@ pipeline {
     buildDiscarder(logRotator(numToKeepStr: '20'))
     timeout(time: 30, unit: 'MINUTES')
     timestamps()
-  }
-
-  parameters {
-    booleanParam(name: 'PUBLISH', defaultValue: false, description: 'On a release tag (vX.Y.Z): publish the package to npm')
   }
 
   environment {
@@ -80,32 +73,6 @@ pipeline {
           sha256sum jdogo-*.tgz | tee SHA256SUMS
         '''
         archiveArtifacts artifacts: 'jdogo-*.tgz,SHA256SUMS', fingerprint: true
-      }
-    }
-
-    stage('Publish to npm') {
-      when {
-        allOf {
-          buildingTag()
-          expression { params.PUBLISH }
-        }
-      }
-      steps {
-        sh '''
-          VERSION="${TAG_NAME#v}"
-          test "$(node -p "require('./package.json').version" 2>/dev/null || grep -m1 '"version"' package.json | cut -d'"' -f4)" = "$VERSION" \
-            || { echo "Tag $TAG_NAME does not match the version in package.json"; exit 1; }
-        '''
-        withCredentials([string(credentialsId: 'npm-publish-token', variable: 'NPM_TOKEN')]) {
-          sh '''
-            set +x
-            docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e NPM_TOKEN \
-              -v "$HOST_WORKSPACE":/workspace -w /workspace \
-              "$NODE_IMAGE" sh -ec '
-                printf "//registry.npmjs.org/:_authToken=%s\\n" "$NPM_TOKEN" > /tmp/.npmrc
-                npm publish jdogo-*.tgz --access public --userconfig /tmp/.npmrc'
-          '''
-        }
       }
     }
   }
