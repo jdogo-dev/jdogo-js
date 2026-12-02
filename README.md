@@ -127,7 +127,7 @@ npx jdogo --help                 # also: schemacard, eval, diff, gbnf
 
 ## One format, three languages
 
-This package implements **JDogo spec 2.1**. It writes the same bytes as the Java and Python implementations, which is checked on every change by shared conformance fixtures and cross-language fuzzing.
+This package implements **JDogo spec 2.2**. It writes the same bytes as the Java and Python implementations, which is checked on every change by shared conformance fixtures and cross-language fuzzing.
 
 | Language | Package |
 |---|---|
