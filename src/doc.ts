@@ -15,6 +15,7 @@ const CONST = 3;
 const DICT = 4;
 const PREFIX = 5;
 const DELTA = 6;
+const TIME = 7; // spec 2.2: '+t' / '+t3', UTC timestamps stored as differences
 
 interface Field {
   name: string;
@@ -27,6 +28,7 @@ interface Field {
   prefix?: string;
   suffix?: string;
   delta?: boolean;
+  timeUnit?: number; // TIME: 0 = whole seconds ('+t'), 3 = milliseconds ('+t3')
   prev?: bigint | number;
   prevVal?: unknown;
 }
@@ -34,7 +36,94 @@ interface Field {
 interface Opts {
   nest: boolean;
   opt: boolean;
+  timeDeltas?: boolean;
   sawNested?: boolean;
+}
+
+/** Options for {@link encode}. */
+export interface EncodeOptions {
+  /**
+   * Spec 2.2: write columns of canonical UTC timestamps ('2026-11-01T08:05:51Z', or with exactly three
+   * fraction digits) as '+t' / '+t3' differences. Readers that only know spec 2.1 reject such documents,
+   * so turn it on once every reader is on 2.2. Default false.
+   */
+  timeDeltas?: boolean;
+}
+
+// ------------------------------------------------------------------ timestamps (spec 2.2, '+t' and '+t3')
+// Integer calendar arithmetic (proleptic Gregorian, UTC), identical in every SDK, so a timestamp always
+// comes back as the exact same string. Date is not used: it accepts and normalizes too much.
+
+const TS_RE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{3}))?Z$/;
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function daysFromCivil(y: number, m: number, d: number): number {
+  y -= m <= 2 ? 1 : 0;
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400;
+  const doy = Math.floor((153 * (m > 2 ? m - 3 : m + 9) + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+function civilFromDays(z: number): [number, number, number] {
+  z += 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  return [yoe + era * 400 + (m <= 2 ? 1 : 0), m, d];
+}
+
+const TIME_MIN_SECONDS = daysFromCivil(1, 1, 1) * 86400;
+const TIME_MAX_SECONDS = daysFromCivil(9999, 12, 31) * 86400 + 86399;
+
+/**
+ * [unit, value] for a canonical UTC timestamp: 'YYYY-MM-DDTHH:MM:SSZ' gives [0, seconds since 1970],
+ * 'YYYY-MM-DDTHH:MM:SS.sssZ' gives [3, milliseconds since 1970]. null for anything else, including dates
+ * that do not exist, leap seconds and years before 0001.
+ */
+export function parseTimestamp(s: string): [number, number] | null {
+  const m = TS_RE.exec(s);
+  if (m === null) return null;
+  const [y, mo, d, h, mi, sec] = [1, 2, 3, 4, 5, 6].map((i) => Number(m[i]));
+  if (y < 1 || mo < 1 || mo > 12 || h > 23 || mi > 59 || sec > 59) return null;
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const dim = mo === 2 && leap ? 29 : DAYS_IN_MONTH[mo - 1];
+  if (d < 1 || d > dim) return null;
+  const seconds = daysFromCivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec;
+  return m[7] === undefined ? [0, seconds] : [3, seconds * 1000 + Number(m[7])];
+}
+
+const pad = (n: number, w: number) => String(n).padStart(w, "0");
+
+/** The canonical string for a '+t' (unit 0) or '+t3' (unit 3) value, or null outside the years 0001-9999. */
+export function formatTimestamp(unit: number, value: number): string | null {
+  const seconds = unit === 0 ? value : Math.floor(value / 1000);
+  const millis = unit === 0 ? 0 : value - seconds * 1000;
+  if (!(seconds >= TIME_MIN_SECONDS && seconds <= TIME_MAX_SECONDS)) return null;
+  const days = Math.floor(seconds / 86400);
+  const rem = seconds - days * 86400;
+  const [y, mo, d] = civilFromDays(days);
+  const out = `${pad(y, 4)}-${pad(mo, 2)}-${pad(d, 2)}T${pad(Math.floor(rem / 3600), 2)}:${pad(Math.floor(rem / 60) % 60, 2)}:${pad(rem % 60, 2)}`;
+  return out + (unit === 3 ? `.${pad(millis, 3)}Z` : "Z");
+}
+
+/** [unit, values] when every value is a canonical timestamp of the same precision, else null. */
+function timeColumn(vals: unknown[]): [number, number[]] | null {
+  let unit: number | null = null;
+  const out: number[] = [];
+  for (const v of vals) {
+    if (typeof v !== "string") return null;
+    const t = parseTimestamp(v);
+    if (t === null || (unit !== null && t[0] !== unit)) return null;
+    unit = t[0];
+    out.push(t[1]);
+  }
+  return unit === null ? null : [unit, out];
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -366,12 +455,21 @@ function snapPrefix(strs: string[]): string {
 const canonicalInt = (s: string) => s.length > 0 && s.length <= 17 && /^[0-9]+$/.test(s) && (s.length === 1 || s[0] !== "0");
 
 /** Choose a column form exactly as the Java codec does. Returns true when one was chosen. */
-function optimizeLeaf(f: Field, vals: unknown[]): boolean {
+function optimizeLeaf(f: Field, vals: unknown[], o?: Opts): boolean {
   const first = vals[0];
   if (vals.every((v) => deepSame(v, first))) {
     f.kind = CONST;
     f.constVal = first;
     return true;
+  }
+  if (o?.timeDeltas) {
+    const tc = timeColumn(vals);
+    if (tc !== null) {
+      f.kind = TIME;
+      f.timeUnit = tc[0];
+      f.delta = true;
+      return true;
+    }
   }
   const n = vals.length;
   const LIMIT = 1n << 63n;
@@ -500,7 +598,7 @@ function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | n
     }
 
     if (!handled && o.opt && nonAbsent.length === maps.length && maps.length >= 2) {
-      if (optimizeLeaf(f, nonAbsent)) {
+      if (optimizeLeaf(f, nonAbsent, o)) {
         fields.push(f);
         continue;
       }
@@ -538,6 +636,9 @@ function writeHeaderSpecs(fields: Field[]): string {
         break;
       case DELTA:
         s += "+";
+        break;
+      case TIME:
+        s += f.timeUnit === 3 ? "+t3" : "+t";
         break;
     }
     parts.push(s);
@@ -652,6 +753,13 @@ function writeLeaf(f: Field, v: unknown, inWrap: boolean): string {
     f.prev = cur;
     return diff.toString();
   }
+  if (f.kind === TIME) {
+    const t = parseTimestamp(v as string) as [number, number]; // checked when the column form was chosen
+    const cur = t[1];
+    const diff = f.prev === undefined ? cur : cur - (f.prev as number);
+    f.prev = cur;
+    return String(diff);
+  }
   return writeInline(v, inWrap, false);
 }
 
@@ -727,11 +835,12 @@ export function encodeValue(v: unknown): string {
   return writeInline(v, false, true);
 }
 
-export function encode(v: unknown): string {
-  const o: Opts = { nest: true, opt: true };
+export function encode(v: unknown, options: EncodeOptions = {}): string {
+  const timeDeltas = options.timeDeltas === true;
+  const o: Opts = { nest: true, opt: true, timeDeltas };
   let best = encodeWith(v, o);
   if (best !== null && o.sawNested) {
-    const flat = encodeWith(v, { nest: false, opt: true });
+    const flat = encodeWith(v, { nest: false, opt: true, timeDeltas });
     if (flat !== null && flat.length < best.length) best = flat;
   }
   if (best === null || best.length < 256) {
@@ -1096,6 +1205,17 @@ function parseSpec(c: Cursor): Field {
         const mod = c.peek();
         c.p++;
         if (mod === "+") {
+          if (!c.eof() && c.peek() === "t") {
+            // '+t' / '+t3' (spec 2.2): a column of UTC timestamps stored as differences. It stands alone.
+            if (f.kind === PREFIX) throw c.err("'+t' cannot follow a prefix or suffix");
+            c.p++;
+            f.timeUnit = 0;
+            if (!c.eof() && c.peek() === "3") { c.p++; f.timeUnit = 3; }
+            f.kind = TIME;
+            f.delta = true;
+            if (!c.eof() && (c.peek() === "^" || c.peek() === "$" || c.peek() === "+")) throw c.err("'+t' takes no other modifier");
+            break;
+          }
           if (f.kind !== PREFIX) f.kind = DELTA;
           f.delta = true;
           continue;
@@ -1249,6 +1369,17 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
     f.prev = cur;
     const num = Number(cur);
     return Number.isSafeInteger(num) ? num : cur;
+  }
+  if (f.kind === TIME) {
+    const diffTok = parseToken(c, inWrap);
+    const diff = deltaInt(diffTok, c);
+    const prev = f.prev !== undefined ? BigInt(f.prev) : 0n;
+    const cur = addDelta(f.prev === undefined ? undefined : prev, diff, c);
+    // Every valid value is below 2^53, so the Number is exact; anything larger is out of range anyway.
+    const text = cur > -(2n ** 53n) && cur < 2n ** 53n ? formatTimestamp(f.timeUnit ?? 0, Number(cur)) : null;
+    if (text === null) throw c.err("timestamp out of range");
+    f.prev = Number(cur);
+    return text;
   }
   if (!inWrap && c.peek() === "^") {
     let q = c.p + 1;
