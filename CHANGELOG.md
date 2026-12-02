@@ -4,7 +4,10 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 
 ## [Unreleased]
 
-- **Time columns (spec 2.2 draft), opt-in:** `stringify(rows, "compact", { timeDeltas: true })` (or `docEncode(rows, { timeDeltas: true })`) writes columns of canonical UTC timestamps (`2026-11-01T08:05:51Z`, or with exactly three fraction digits) as `+t` / `+t3` differences in seconds or milliseconds. Decoding gives back the exact strings. Any other value in the column keeps it as text. Readers on spec 2.1 reject these documents, so turn it on once every reader is on 2.2. Off by default: output is unchanged.
+## [2.3.0] - 2026-12-03
+
+- **Time columns (spec 2.2), opt-in:** `stringify(rows, "compact", { timeDeltas: true })` (or `docEncode(rows, { timeDeltas: true })`) writes columns of canonical UTC timestamps (`2026-11-01T08:05:51Z`, or with exactly three fraction digits) as `+t` / `+t3` differences in seconds or milliseconds. Decoding gives back the exact strings. Any other value in the column keeps it as text. Readers on spec 2.1 reject these documents, so turn it on once every reader is on 2.2. Off by default: output is unchanged.
+- **Implements spec 2.2.0:** the `spec/` pin moves to 2.2.0, and the shared `time_vectors.json` (26 cases) runs in the test suite, as it does in Java and Python.
 
 ## [2.2.0] - 2026-12-02
 
