@@ -17,11 +17,13 @@ export * as doc from "./doc";
 export * as context from "./context";
 export * as providers from "./providers";
 export { encode as docEncode, decode as docDecode, iterDecode as iterDocDecode, DocStreamReader, DocStreamWriter, looksV1 } from "./doc";
+export type { EncodeOptions } from "./doc";
 
 import { compactEncode, compactDecode } from "./compact";
 import { encodeLegibleKeys } from "./legible";
 import { typedEncode, typedDecode } from "./typed";
 import { encode as docEncode, decode as docDecode, looksV1 } from "./doc";
+import type { EncodeOptions } from "./doc";
 
 /**
  * Readable JDogo: full key names and full values, with no deltas, hoisted prefixes or ditto marks.
@@ -51,15 +53,16 @@ export type StringifyMode = "compact" | "typed" | "readable" | "v1";
 /**
  * Serialize to JDogo text. "compact" (default) is the lossless document format, the same text as
  * docEncode and Java's DocCodec.encode. "v1" writes the older 1.x pipe-delimited format, kept only
- * for systems that still read it; it is not lossless.
+ * for systems that still read it; it is not lossless. options.timeDeltas (compact only, spec 2.2) writes
+ * columns of canonical UTC timestamps as '+t' differences; readers on spec 2.1 reject such documents.
  */
-export function stringify(obj: unknown, mode: StringifyMode = "compact"): string {
+export function stringify(obj: unknown, mode: StringifyMode = "compact", options: EncodeOptions = {}): string {
   if (mode !== "v1") checkDepth(obj);
   switch (mode) {
     case "typed": return typedEncode(obj);
     case "readable": return encodeLegibleKeys(obj);
     case "v1": return compactEncode(obj);
-    case "compact": return docEncode(obj);
+    case "compact": return docEncode(obj, options);
     default: throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, typed, readable or v1`);
   }
 }
