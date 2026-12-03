@@ -1,6 +1,6 @@
 {
   "name": "jdogo",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Compact, lossless text format for structured data: about half the tokens of JSON for language models, every value back exactly",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

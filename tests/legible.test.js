@@ -36,8 +36,11 @@ assert.ok(exact >= 150, "exact vectors: " + exact);
 const rows = Array.from({ length: 29 }, (_, i) => ({ tx_id: "TX_" + (i + 1), amount: i + 1.5 }));
 const p = formatPrompt(rows, "Total?");
 assert.ok(p.startsWith("Data is a CSV table of 29 rows"));
-assert.ok(p.includes("\n\nData (29 rows):\n@tx_id,amount\nTX_1,1.5\n"));
-assert.ok(!p.includes("Rows are numbered"));   // tried and removed: no gain on new data (benchmark run 2)
+// Tables of 20+ rows are numbered by default (spec 2.3 rule 3.4); numberRows=false turns it off
+assert.ok(p.includes("\n\nData (29 rows):\n@tx_id,amount\n1. TX_1,1.5\n"));
+assert.ok(p.includes("Rows are numbered 1., 2., ... to help counting"));
+const off = formatPrompt(rows, "Total?", false, false);
+assert.ok(off.includes("\n\nData (29 rows):\n@tx_id,amount\nTX_1,1.5\n") && !off.includes("Rows are numbered"));
 assert.ok(formatPrompt(rows.slice(0, 5), "Total?").includes("\n\nData (5 rows):\n@tx_id,amount\nTX_1,1.5\n"));
 assert.ok(p.endsWith("\n\nQuestion: Total?"));
 

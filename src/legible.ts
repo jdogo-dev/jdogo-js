@@ -1016,12 +1016,12 @@ export function tableRows(data: string): number {
  * Layout AUTO uses for JDogo tables: the data label carries the row count ("Data (60 rows):").
  * On Gemini 2.5 Flash this raised exact counting answers from 20/66 to 29/66 (p = 0.004).
  */
-export function layoutCounted(instruction: string, data: string, question: string, numberRows = false): string {
+export function layoutCounted(instruction: string, data: string, question: string, numberRows = true): string {
   const rows = tableRows(data);
   if (rows < 0) return layout(instruction, data, question);
   let head = instruction ? instruction + "\n\n" : "";
   if (numberRows && rows >= NUMBER_ROWS_FROM) {
-    // Opt-in: helps small models count long tables (benchmark run 2), for 5-10% more input tokens.
+    // On by default: helps small models count long tables (benchmark run 2), for 5-10% more input tokens.
     const lines = data.split("\n");
     data = lines[0] + lines.slice(1).map((line, i) => "\n" + (i + 1) + ". " + line).join("");
     head = (instruction ? instruction + " " : "") + ROW_NUMBER_NOTE + "\n\n";
@@ -1029,7 +1029,7 @@ export function layoutCounted(instruction: string, data: string, question: strin
   return head + "Data (" + rows + (rows === 1 ? " row" : " rows") + "):\n" + data + "\n\nQuestion: " + question;
 }
 
-/** Tables with at least this many rows are numbered when numberRows is on. */
+/** Tables with at least this many rows are numbered (numberRows, on by default). */
 export const NUMBER_ROWS_FROM = 20;
 export const ROW_NUMBER_NOTE = "Rows are numbered 1., 2., ... to help counting; the numbers are not part of the data, and answers should not quote rows.";
 
@@ -1078,6 +1078,6 @@ export function formatPrompt(data: unknown, question: string, plainCsv?: boolean
   if (plainCsv && isPlainTable(payload)) {
     return "Data:\n" + payload.slice(1) + "\n\nQuestion: " + question;
   }
-  return layoutCounted(instructionFor(payload), payload, question, !!numberRows);
+  return layoutCounted(instructionFor(payload), payload, question, numberRows !== false);
 }
 
