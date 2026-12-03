@@ -122,6 +122,7 @@ for (const vec of groundingVectors) {
       grounded: opts.grounded,
       idColumn: opts.id_column,
       groundMaxRows: opts.ground_max_rows,
+      numberRows: opts.number_rows,
     });
     assert.strictEqual(prompt, vec.prompt, `${name} prompt mismatch`);
   }

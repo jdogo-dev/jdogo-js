@@ -220,6 +220,8 @@ export interface QueryPromptOptions {
   idColumn?: string;
   groundMaxRows?: number;
   plainCsv?: boolean;
+  /** Number the rows of tables of 20+ rows (on by default; helps small models count, 5-10% more tokens). */
+  numberRows?: boolean;
 }
 
 export function formatQueryPrompt(
@@ -233,6 +235,7 @@ export function formatQueryPrompt(
   let idColumn: string | undefined;
   let groundMaxRows = 200;
   let plainCsv = false;
+  let numberRows = true;
 
   if (typeof optionsOrMode === "string") {
     mode = optionsOrMode;
@@ -243,6 +246,7 @@ export function formatQueryPrompt(
     if (optionsOrMode.idColumn) idColumn = optionsOrMode.idColumn;
     if (optionsOrMode.groundMaxRows !== undefined) groundMaxRows = optionsOrMode.groundMaxRows;
     if (optionsOrMode.plainCsv !== undefined) plainCsv = optionsOrMode.plainCsv;
+    if (optionsOrMode.numberRows !== undefined) numberRows = optionsOrMode.numberRows;
   }
 
   // 1. Encode body (uses original question for legible key optimizations)
@@ -279,7 +283,7 @@ export function formatQueryPrompt(
     if (plainCsv && isPlainTable(body)) {
       return "Data:\n" + body.slice(1) + "\n\nQuestion: " + (qToUse || question);
     }
-    return layoutCounted(instructionFor(body), body, qToUse || question);
+    return layoutCounted(instructionFor(body), body, qToUse || question, numberRows);
   }
   return `Data:\n${body}\n\nQuestion: ${qToUse || question}`;
 }

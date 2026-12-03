@@ -9,24 +9,28 @@ import { formatQueryPrompt } from "./ai";
 
 export const COMPUTE_INSTRUCTION =
   "Write a query expression to answer the question: count | count distinct(col) | sum(col) | avg(col) | min(col) | max(col) | [top|bottom] group by col with count|sum(col)|avg(col).\n" +
-  "Operators: = != < <= > >= in [..] is null / is not null and or not\n" +
+  "Operators: = != < <= > >= in [..] and or not. is null (null or missing) / is not null / is missing (no such field) / is present (field there, even if null)\n" +
+  "min(col) and max(col) also work on text and timestamps. Nested fields: write customer.city.\n" +
   "For lists items[], write items.sku or items.length. Use double quotes for strings.\n" +
   "Examples:\n" +
-  '  count where status = "SHIPPED"\n' +
-  '  count distinct(city)\n' +
-  '  group by team with sum(points)\n' +
-  '  count where items.length >= 3\n' +
+  "  count where status = \"SHIPPED\"\n" +
+  "  count distinct(city)\n" +
+  "  group by team with sum(points)\n" +
+  "  count where items.length >= 3\n" +
+  "Always answer with an expression, even when the schema already shows the number.\n" +
   "Answer with one line: the expression only.";
 
 export const COMPUTE_ROUTING_INSTRUCTION =
   "Write a query expression to answer the question: count | count distinct(col) | sum(col) | avg(col) | min(col) | max(col).\n" +
-  "Operators: = != < <= > >= in [..] is null / is not null and or not\n" +
+  "Operators: = != < <= > >= in [..] and or not. is null (null or missing) / is not null / is missing (no such field) / is present (field there, even if null)\n" +
+  "min(col) and max(col) also work on text and timestamps. Nested fields: write customer.city.\n" +
   "For lists items[], write items.sku or items.length. Use double quotes for strings.\n" +
   "Examples:\n" +
-  '  count where status = "SHIPPED"\n' +
-  '  count distinct(city)\n' +
-  '  count where items.length >= 3\n' +
+  "  count where status = \"SHIPPED\"\n" +
+  "  count distinct(city)\n" +
+  "  count where items.length >= 3\n" +
   "If the question asks to list records, retrieve specific fields, look up an entity, or perform operations not supported by the grammar (such as group-by, percentage/ratios, or row arithmetic like price * qty), answer: NEED_ROWS.\n" +
+  "Always answer with an expression when the grammar can express the question, even when the schema already shows the number.\n" +
   "Answer with one line: the expression only, or NEED_ROWS.";
 
 const NEED_ROWS_RE = /\bNEED_ROWS\b/i;
@@ -94,7 +98,7 @@ export class Ratio {
   }
 }
 
-export type Cond = Or | And | Not | Compare | In | IsNull | IsNotNull;
+export type Cond = Or | And | Not | Compare | In | IsNull | IsNotNull | IsMissing | IsPresent;
 
 export class Or {
   constructor(public left: Cond, public right: Cond) {}
@@ -121,6 +125,16 @@ export class IsNull {
 }
 
 export class IsNotNull {
+  constructor(public path: string[]) {}
+}
+
+/** The field is not there at all (a null value is not missing). */
+export class IsMissing {
+  constructor(public path: string[]) {}
+}
+
+/** The field is there, whatever its value (null included). */
+export class IsPresent {
   constructor(public path: string[]) {}
 }
 
@@ -584,6 +598,12 @@ export class Parser {
     const tok = this.current();
     if (tok.type === "IS") {
       this.consume("IS");
+      const nxt = this.current();
+      if (nxt.type === "IDENT" && (String(nxt.value).toLowerCase() === "missing" || String(nxt.value).toLowerCase() === "present")) {
+        // 'missing' and 'present' are not reserved words; they only mean this after 'is'
+        this.consume();
+        return String(nxt.value).toLowerCase() === "missing" ? new IsMissing(path) : new IsPresent(path);
+      }
       if (this.peekType() === "NOT") {
         this.consume("NOT");
         this.consume("NULL");
@@ -748,8 +768,54 @@ function compareValues(a: any, op: string, b: any): boolean {
   throw new EvalError(`Unsupported comparison between ${typeof a} and ${typeof b}`);
 }
 
+/** For each place the path leads to, whether its last field is there (null counts as there). */
+export function fieldPresent(obj: any, path: string[]): boolean[] {
+  if (path.length === 0) return [true];
+  if (Array.isArray(obj)) return obj.flatMap((item) => fieldPresent(item, path));
+  if (obj === null || typeof obj !== "object") return [false];
+  if (!Object.prototype.hasOwnProperty.call(obj, path[0])) return [false];
+  if (path.length === 1) return [true];
+  const nxt = obj[path[0]];
+  if (nxt === null || nxt === undefined) return [false];
+  return fieldPresent(nxt, path.slice(1));
+}
+
+/** A leaf name that is not a top-level column but sits under exactly one nested object or list
+ *  (`city` for `customer.city`) is completed in place. Anything else is left for validation. */
+function resolvePath(path: string[] | undefined, rows: any[]): void {
+  if (!path || path.length === 0 || rows.length === 0) return;
+  const head = path[0];
+  const sample = rows.slice(0, 200).filter((r) => r !== null && typeof r === "object" && !Array.isArray(r));
+  if (sample.some((r) => Object.prototype.hasOwnProperty.call(r, head)) || ["length", "size"].includes(head.toLowerCase())) return;
+  const parents = new Set<string>();
+  for (const r of sample) {
+    for (const [k, v] of Object.entries(r)) {
+      if (v !== null && typeof v === "object" && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, head)) parents.add(k);
+      else if (Array.isArray(v) && v.some((i) => i !== null && typeof i === "object" && !Array.isArray(i) &&
+          Object.prototype.hasOwnProperty.call(i, head))) parents.add(k);
+    }
+  }
+  if (parents.size === 1) path.unshift([...parents][0]);
+}
+
+function resolveQuery(q: any, rows: any[]): void {
+  if (q instanceof Query) {
+    resolveQuery(q.agg, rows);
+    if (q.cond) for (const p of getCondPaths(q.cond)) resolvePath(p, rows);
+  } else if (q instanceof Ratio) {
+    resolveQuery(q.num, rows);
+    if (q.den) resolveQuery(q.den, rows);
+  } else if (q instanceof GroupBy) {
+    resolvePath(q.groupPath, rows);
+    resolveQuery(q.agg, rows);
+  } else if (q instanceof Agg) {
+    resolvePath(q.path, rows);
+  }
+}
+
 function getCondPaths(c: Cond): string[][] {
-  if (c instanceof Compare || c instanceof In || c instanceof IsNull || c instanceof IsNotNull) {
+  if (c instanceof Compare || c instanceof In || c instanceof IsNull || c instanceof IsNotNull ||
+      c instanceof IsMissing || c instanceof IsPresent) {
     return [c.path];
   }
   if (c instanceof And || c instanceof Or) {
@@ -840,6 +906,8 @@ export function evalCond(cond: Cond, row: any): boolean {
     const vals = getPathValues(row, cond.path);
     return vals.some((v) => v !== null && v !== undefined);
   }
+  if (cond instanceof IsMissing) return !fieldPresent(row, cond.path).some((x) => x);
+  if (cond instanceof IsPresent) return fieldPresent(row, cond.path).some((x) => x);
   throw new EvalError("Unknown condition node");
 }
 
@@ -955,6 +1023,7 @@ export function runCompute(expr: string, data: any, options: ComputeOptions = {}
     return failRes(`Parse error: ${msg}`);
   }
 
+  resolveQuery(query, data);
   return evaluateQuery(query, data, withRefs);
 }
 
@@ -1159,16 +1228,26 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
     }
 
     const values: number[] = [];
+    const texts: string[] = [];
     for (const r of matchingRows) {
       const vals = collectAggregateValues(r, aggPath, query.cond);
       for (const v of vals) {
         if (v !== null && v !== undefined) {
+          if (typeof v === "string" && (aggName === "min" || aggName === "max")) {
+            texts.push(v);   // text and ISO timestamps compare as text
+            continue;
+          }
           if (typeof v !== "number") {
             return failRes(`Non-numeric value in ${aggName}: ${v}`);
           }
           values.push(v);
         }
       }
+    }
+    if (texts.length > 0) {
+      if (values.length > 0) return failRes(`Mixed text and numbers in ${aggName}`);
+      const pick = texts.reduce((a, b) => (aggName === "min" ? (b < a ? b : a) : (b > a ? b : a)));
+      return successRes(pick, matchedRows, rowRefs, rowRefsCapped);
     }
 
     if (aggName === "sum") {
@@ -1204,6 +1283,8 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
 // ---------------------------------------------------------------------------
 // Schema Card
 // ---------------------------------------------------------------------------
+
+const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
 export function generateSchemaCard(data: any): string {
   if (!Array.isArray(data) || data.length === 0) {
@@ -1316,6 +1397,7 @@ export function generateSchemaCard(data: any): string {
     }
 
     let nullCount = 0;
+    let missingCount = 0;
     if (col.includes("[]")) {
       const idx = col.indexOf("[]");
       const listParts = col.slice(0, idx).split(".");
@@ -1345,6 +1427,10 @@ export function generateSchemaCard(data: any): string {
       }
     } else {
       for (const r of data) {
+        if (!fieldPresent(r, parts).some((x) => x)) {
+          missingCount++;   // the field is not there at all
+          continue;
+        }
         const rowVals = getVals(r, parts);
         if (rowVals.length === 0 || rowVals.some((v) => v === null || v === undefined)) {
           nullCount++;
@@ -1391,12 +1477,17 @@ export function generateSchemaCard(data: any): string {
       if (distinct.length <= 30) {
         const sortedD = [...distinct].sort();
         desc = `[${sortedD.map((s) => JSON.stringify(s)).join(", ")}]`;
+      } else if (distinct.every((d) => ISO_TS.test(d))) {
+        const sortedD = [...distinct].sort();
+        desc = `${distinct.length} timestamps, ${sortedD[0]}..${sortedD[sortedD.length - 1]}`;
       } else {
         const examples = distinct.slice(0, 3).map((s) => JSON.stringify(s));
         desc = `${distinct.length} values [e.g. ${examples.join(", ")}]`;
       }
     }
-    const typeDesc = nullCount > 0 ? `${colType}, nulls: ${nullCount}` : colType;
+    let typeDesc = colType;
+    if (nullCount > 0) typeDesc += `, nulls: ${nullCount}`;
+    if (missingCount > 0) typeDesc += `, missing: ${missingCount}`;
     lines.push(`- ${col} (${typeDesc}): ${desc}`);
   }
 
@@ -1407,12 +1498,22 @@ export function generateSchemaCard(data: any): string {
 // Prompt Formatter & Answer Parser
 // ---------------------------------------------------------------------------
 
+const ANSWER_FORMAT = /\s*(?:Respond|Reply|Answer) (?:with )?only[^.?!]*[.?!]?\s*$/i;
+
+/** The question without a trailing answer-format sentence ("Respond with only the number."):
+ *  the compute prompt asks for an expression, and models obey the last instruction they read. */
+export function questionForCompute(question?: string | null): string {
+  const q = question ? question.trim() : "";
+  const stripped = q.replace(ANSWER_FORMAT, "").trim();
+  return stripped || q;
+}
+
 export function formatComputePrompt(
   question: string,
   data: any,
   view: "schema" | "full" = "schema"
 ): string {
-  const qStr = question ? question.trim() : "";
+  const qStr = questionForCompute(question);
   if (view === "schema") {
     const card = generateSchemaCard(data);
     return `${COMPUTE_INSTRUCTION}\n\nSchema:\n${card}\n\nQuestion: ${qStr}`;
@@ -1425,7 +1526,7 @@ export function formatComputePrompt(
 }
 
 export function formatRoutingPrompt(question: string, data: any): string {
-  const qStr = question ? question.trim() : "";
+  const qStr = questionForCompute(question);
   const card = generateSchemaCard(data);
   return `${COMPUTE_ROUTING_INSTRUCTION}\n\n${card}\n\nQuestion: ${qStr}`;
 }
@@ -1502,6 +1603,11 @@ function holds(c: Cond, row: any): boolean {
   if (c instanceof Not) return !holds(c.inner, row);
   if (c instanceof IsNull) return flat(row, c.path) === null;
   if (c instanceof IsNotNull) return flat(row, c.path) !== null;
+  if (c instanceof IsMissing || c instanceof IsPresent) {
+    if (c.path.length !== 1 || row === null || typeof row !== "object" || Array.isArray(row)) throw new NotCheckable("nested path");
+    const there = Object.prototype.hasOwnProperty.call(row, c.path[0]);
+    return c instanceof IsMissing ? !there : there;
+  }
   if (c instanceof In) {
     const v = flat(row, c.path);
     if (v === null) return false;
@@ -1531,11 +1637,11 @@ function holds(c: Cond, row: any): boolean {
   throw new NotCheckable("condition");
 }
 
-function recompute(q: Query, data: any[]): number | null {
+function recompute(q: Query, data: any[]): number | string | null {
   const agg = q.agg;
   if (agg instanceof Ratio) {
-    const num = recompute(agg.num, data);
-    const den = agg.den ? recompute(agg.den, data) : data.length;
+    const num = recompute(agg.num, data) as number | null;
+    const den = agg.den ? recompute(agg.den, data) as number | null : data.length;
     if (!isNum(num) || !isNum(den) || den === 0) throw new NotCheckable("ratio part is not a number");
     return (num / den) * (agg.percent ? 100 : 1);
   }
@@ -1545,6 +1651,9 @@ function recompute(q: Query, data: any[]): number | null {
   if (agg.name === "count") return rows.length;
   const values = rows.map((r) => flat(r, agg.path)).filter((v) => v !== null);
   if (agg.name === "count_distinct") return new Set(values.map((v) => `${typeof v}:${v}`)).size;
+  if ((agg.name === "min" || agg.name === "max") && values.length > 0 && values.every((v) => typeof v === "string")) {
+    return values.reduce((a, b) => (agg.name === "min" ? (b < a ? b : a) : (b > a ? b : a)));
+  }
   if (values.some((v) => !isNum(v))) throw new NotCheckable("non-numeric values");
   const nums = values as number[];
   const total = () => nums.reduce((a, b) => a + b, 0);
@@ -1560,21 +1669,24 @@ function recompute(q: Query, data: any[]): number | null {
   throw new NotCheckable(agg.name);
 }
 
-function close(a: number | null, b: number | null): boolean {
+function close(a: number | string | null, b: number | string | null): boolean {
   if (a === null || b === null) return a === null && b === null;
+  if (typeof a === "string" || typeof b === "string") return a === b;
   return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 }
 
 /** Recomputes expr over data independently of runCompute: "passed", "mismatch: ..." or "not checked: <reason>". */
 export function verifyResult(expr: string, data: unknown, value: unknown): string {
-  let expected: number | null;
+  let expected: number | string | null;
   try {
     const rows = Array.isArray(data) ? data : data !== null && typeof data === "object" ? [data] : null;
     if (!rows) return "not checked: data is not a list of records";
-    expected = recompute(parseExpression(expr), rows);
+    const q = parseExpression(expr);
+    resolveQuery(q, rows);
+    expected = recompute(q, rows);
   } catch (e) {
     return `not checked: ${e instanceof NotCheckable ? e.message : (e as Error)?.name ?? "error"}`;
   }
-  if (value !== null && !isNum(value)) return "not checked: non-numeric result";
-  return close(value as number | null, expected) ? "passed" : `mismatch: compute=${value}, recount=${expected}`;
+  if (value !== null && !isNum(value) && typeof value !== "string") return "not checked: non-numeric result";
+  return close(value as number | string | null, expected) ? "passed" : `mismatch: compute=${value}, recount=${expected}`;
 }
