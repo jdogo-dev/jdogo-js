@@ -407,3 +407,34 @@ export function sseEvent(item: ContextSnapshot | ContextDelta): string {
   const data = wire.split("\n").map((l) => `data: ${l}\n`).join("");
   return `event: ${snap ? "SNAPSHOT_PUBLISHED" : "DELTA_PUBLISHED"}\nid: ${item.tenantId}:${item.contextId}:${version}\n${data}\n`;
 }
+
+// ----------------------------------------------------------------- the model view
+
+/** Explains formatForModel's text to a model; put it before the context in a prompt. */
+export const CONTEXT_MODEL_INSTRUCTION =
+  "Context: the SNAPSHOT lists the state, one field = value per line (objects in {}, lists in [], ~ inside them is " +
+  "null). Each DELTA after it is applied in order: 'add path = value' adds a field, 'set path = value' replaces it, " +
+  "'remove path' deletes it; a path names nested fields with dots, and null means the value is null.";
+
+/**
+ * Snapshots and deltas for a model to read: the same content as the wire format, without the hashes, digests,
+ * tenant and timestamps a model never needs, and with operations as words. In the wire form '~' marks both a
+ * replacement and a null ('~eta=~'), which a model can read as "unchanged". Not a wire format: it cannot be
+ * decoded or verified. Byte-identical to the Python and Java SDKs.
+ */
+export function formatForModel(items: Array<ContextSnapshot | ContextDelta>): string {
+  const val = (v: unknown): string => (v === null || v === undefined ? "null" : encodeValue(v));
+  const out: string[] = [];
+  for (const it of items) {
+    if ("state" in it) {
+      out.push(`SNAPSHOT v${it.version}`);
+      for (const [k, v] of Object.entries(it.state)) out.push(`${encodeKey(k)} = ${val(v)}`);
+    } else {
+      out.push(`DELTA v${it.baseVersion} -> v${it.targetVersion}`);
+      for (const m of it.mutations) {
+        out.push(m.op === "remove" ? `remove ${m.path}` : `${m.op === "add" ? "add" : "set"} ${m.path} = ${val(m.value)}`);
+      }
+    }
+  }
+  return out.join("\n");
+}

@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const assert = require("assert");
-const { runCompute, verifyResult, generateSchemaCard, parseComputeAnswer } = require("../dist");
+const { runCompute, verifyResult, generateSchemaCard, parseComputeAnswer, questionForCompute } = require("../dist");
 
 console.log("=== Running Cross-Language Compute Conformance Test (TypeScript / JS) ===");
 
@@ -55,6 +55,8 @@ for (const v of vectors) {
     const { data, expected_card } = v;
     const actualCard = generateSchemaCard(data);
     assert.strictEqual(actualCard, expected_card, `[${name}] Schema card must be byte-identical`);
+  } else if (type === "compute_question") {
+    assert.strictEqual(questionForCompute(v.question), v.expected_question, `[${name}] question cleanup`);
   } else if (type === "parse_answer") {
     const { text, expected_expression } = v;
     const actualExpr = parseComputeAnswer(text);
