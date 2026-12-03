@@ -220,7 +220,7 @@ export interface QueryPromptOptions {
   idColumn?: string;
   groundMaxRows?: number;
   plainCsv?: boolean;
-  /** Number the rows of tables of 20+ rows (off by default; helps small models count, 5-10% more tokens). */
+  /** Number the rows of tables of 20+ rows (on by default; helps small models count, 5-10% more tokens). */
   numberRows?: boolean;
 }
 
@@ -235,7 +235,7 @@ export function formatQueryPrompt(
   let idColumn: string | undefined;
   let groundMaxRows = 200;
   let plainCsv = false;
-  let numberRows = false;
+  let numberRows = true;
 
   if (typeof optionsOrMode === "string") {
     mode = optionsOrMode;
