@@ -14,6 +14,7 @@ for (const c of V.cases) {
   assert.strictEqual(cx.deltaToWire(d), c.delta, c.name + " delta");
   assert.strictEqual(cx.encodeValue(cx.apply(v1, d).state), c.applied, c.name + " applied");
   assert.strictEqual(cx.encodeEnvelope(d, "billing-svc", KEY), c.envelope, c.name + " envelope");
+  assert.strictEqual(cx.formatForModel([v1, d]), c.modelView, c.name + " model view");
 
   const back = cx.snapshotFromWire(c.snapshot);
   assert.strictEqual(cx.encodeValue(back.state), c.state);

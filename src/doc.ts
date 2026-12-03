@@ -1,3 +1,4 @@
+import { scalarText } from "./legible";
 /**
  * JDogo 2.0 Document Codec for TypeScript / JavaScript.
  *
@@ -607,7 +608,50 @@ function buildFields(maps: Array<Record<string, unknown>>, o: Opts): Field[] | n
     fields.push(f);
   }
 
+  if (o.opt) collapseGuard(fields, keys, maps);
   return fields;
+}
+
+const COLLAPSE_THRESHOLD = 0.5;
+const COLLAPSE_SAMPLE_ROWS = 256;
+
+/** Java's applyCollapseGuard: a hoisted prefix or suffix must not leave a column printing the same cells as another
+ *  column in half the rows or more (user_77 -> 77 next to id 77); models misread such columns. Tries prefix and
+ *  suffix, then suffix only, then prefix only, else writes the values plainly. */
+function collapseGuard(fields: Field[], keys: string[], maps: Array<Record<string, unknown>>): void {
+  const nRows = Math.min(maps.length, COLLAPSE_SAMPLE_ROWS);
+  if (nRows < 2 || fields.length < 2) return;
+  const raw = keys.map((k) => maps.slice(0, nRows).map((m) => scalarText(k in m ? m[k] : null)));
+  const limit = Math.ceil(nRows * COLLAPSE_THRESHOLD);
+  const strip = (s: string | null, p?: string | null, x?: string | null): string | null => {
+    if (s === null) return null;
+    const start = p ? p.length : 0;
+    const end = x ? s.length - x.length : s.length;
+    return start > end ? null : s.slice(start, end);
+  };
+  const collides = (k: number, p?: string | null, x?: string | null): boolean => {
+    for (let j = 0; j < fields.length; j++) {
+      const g = fields[j];
+      if (j === k || !(g.kind === ANY || (g.kind === PREFIX && !g.delta))) continue;
+      let hits = 0;
+      for (let r = 0; r < nRows; r++) {
+        const mine = strip(raw[k][r], p, x);
+        const theirs = g.kind === PREFIX ? strip(raw[j][r], g.prefix, g.suffix) : raw[j][r];
+        if (mine !== null && mine === theirs && ++hits >= limit) return true;
+      }
+    }
+    return false;
+  };
+  fields.forEach((f, k) => {
+    if (f.kind !== PREFIX || f.delta) return;
+    const p = f.prefix, x = f.suffix;
+    const cands: Array<[string | undefined, string | undefined]> = [[p, x]];
+    if (p && x) cands.push([undefined, x], [p, undefined]);
+    for (const [cp, cx] of cands) {
+      if (!collides(k, cp, cx)) { f.prefix = cp; f.suffix = cx; return; }
+    }
+    f.kind = ANY; f.prefix = undefined; f.suffix = undefined;
+  });
 }
 
 // ------------------------------------------------------------------ table writer
