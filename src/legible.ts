@@ -15,6 +15,11 @@ const ANY = 0, OBJ = 1, ARR = 2, CONST = 3, PREFIX = 5;
 
 export const SPARSE_MIN_COLUMNS = 8;
 export const SPARSE_MAX_FILL = 0.5;
+/** A prompt table also uses '@:' rows when one of its columns is missing from this share of the rows (and the
+ *  rows are not much longer): models count names reliably, but miscount empty cells between commas. */
+export const PROMPT_MISSING_SHARE = 0.2;
+export const PROMPT_HYBRID_MAX_GROWTH = 1.5;
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 const COLLAPSE_THRESHOLD = 0.5;
 const COLLAPSE_SAMPLE_ROWS = 256;
 const UNIFORM_SAMPLE_ROWS = 64;
@@ -120,6 +125,8 @@ function quote(s: string): string {
     else if (ch === "\n") out += "\\n";
     else if (ch === "\r") out += "\\r";
     else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
     else if (c < 0x20) out += "\\u00" + c.toString(16).padStart(2, "0");
     else out += ch;
   }
@@ -510,7 +517,9 @@ function optimizeLeaf(f: Field, vals: Cell[], o: Opts, isFirst: boolean): void {
   if (!vals.every((v) => typeof v === "string")) return;
   const strs = vals as string[];
   const n = strs.length;
-  const ident = isIdentifierColumn(f.name, vals, isFirst) || quotedByQuestion(strs, o.question);
+  // Dates and timestamps stay whole: a model compares them with the times a question names.
+  const ident = isIdentifierColumn(f.name, vals, isFirst) || quotedByQuestion(strs, o.question)
+    || strs.every((x) => ISO_DATE_TIME.test(x));
   let pfx = ident ? "" : snapPrefix(strs);
   let sfx = ident ? "" : snapSuffix(strs, pfx.length);
   if ((pfx || sfx) && strippingLeavesBareNumbers(strs, pfx, sfx)) {
@@ -536,7 +545,7 @@ function stripAffix(s: string | null, pfx: string | null, sfx: string | null): s
   return start > end ? null : s.slice(start, end);
 }
 
-function scalarText(v: unknown): string | null {
+export function scalarText(v: unknown): string | null {
   if (typeof v === "string") return v;
   if (typeof v === "boolean") return v ? "true" : "false";
   if (typeof v === "number") return isInt(v) ? intString(v) : javaDoubleString(v);
@@ -729,6 +738,16 @@ export function isWideSparse(rows: unknown[]): boolean {
 }
 
 /** '@:' + leading columns every row has, then one row per line: those as CSV, the rest as name=value. */
+/** True for 5+ objects where some field is missing from at least PROMPT_MISSING_SHARE of the rows. */
+export function hasMissingColumn(rows: unknown[]): boolean {
+  if (rows.length < 5 || !rows.every(isObj)) return false;
+  const counts = new Map<string, number>();
+  for (const r of rows as Obj[]) for (const k of Object.keys(r)) counts.set(k, (counts.get(k) ?? 0) + 1);
+  if (counts.size < 3) return false;
+  for (const c of counts.values()) if (rows.length - c >= PROMPT_MISSING_SHARE * rows.length) return true;
+  return false;
+}
+
 export function encodeHybrid(rows: Obj[]): string | null {
   let dense: string[] | null = null;
   for (const m of rows) {
@@ -779,6 +798,10 @@ function encode(v: unknown, question: string | null | undefined, denseSparse: bo
       && (res === null || (!denseSparse && res[0] === "@" && isWideSparse(v)))) {
     const hybrid = encodeHybrid(v as Obj[]);
     if (hybrid !== null) return hybrid;
+  }
+  if (!denseSparse && res !== null && res[0] === "@" && !res.startsWith("@:") && Array.isArray(v) && hasMissingColumn(v)) {
+    const hybrid = encodeHybrid(v as Obj[]);
+    if (hybrid !== null && hybrid.length <= PROMPT_HYBRID_MAX_GROWTH * res.length) return hybrid;
   }
   return res ?? writeInline(v, false, true);
 }
@@ -882,9 +905,10 @@ function describe(specs: Spec[], cells: string[], notes: string[]): boolean {
       describe(s.sub, sub, notes);
       notes.push(s.name + " is a list in [ ] with one entry per ';'; each entry is " + (s.wrapped ? "(" + sub.join(",") + ") or ~" : sub.join(",")) + ".");
     } else if (s.prefix !== null || s.suffix !== null) {
-      const add = s.prefix !== null && s.suffix !== null ? "add '" + s.prefix + "' before and '" + s.suffix + "' after each value."
-        : s.prefix !== null ? "add '" + s.prefix + "' before each value." : "add '" + s.suffix + "' after each value.";
-      notes.push("Header '" + s.raw + "' is column " + s.name + ": " + add);
+      // Describe the column, not a task: told to "add" text, some models narrate doing it instead of answering.
+      const what = s.prefix !== null && s.suffix !== null ? "starts with '" + s.prefix + "' and ends with '" + s.suffix + "'"
+        : s.prefix !== null ? "starts with '" + s.prefix + "'" : "ends with '" + s.suffix + "'";
+      notes.push("In column " + s.name + " (header '" + s.raw + "'), every value " + what + "; the rows leave that part out.");
     }
   }
   return nested;
@@ -992,11 +1016,22 @@ export function tableRows(data: string): number {
  * Layout AUTO uses for JDogo tables: the data label carries the row count ("Data (60 rows):").
  * On Gemini 2.5 Flash this raised exact counting answers from 20/66 to 29/66 (p = 0.004).
  */
-export function layoutCounted(instruction: string, data: string, question: string): string {
+export function layoutCounted(instruction: string, data: string, question: string, numberRows = false): string {
   const rows = tableRows(data);
   if (rows < 0) return layout(instruction, data, question);
-  return (instruction ? instruction + "\n\n" : "") + "Data (" + rows + (rows === 1 ? " row" : " rows") + "):\n" + data + "\n\nQuestion: " + question;
+  let head = instruction ? instruction + "\n\n" : "";
+  if (numberRows && rows >= NUMBER_ROWS_FROM) {
+    // Opt-in: helps small models count long tables (benchmark run 2), for 5-10% more input tokens.
+    const lines = data.split("\n");
+    data = lines[0] + lines.slice(1).map((line, i) => "\n" + (i + 1) + ". " + line).join("");
+    head = (instruction ? instruction + " " : "") + ROW_NUMBER_NOTE + "\n\n";
+  }
+  return head + "Data (" + rows + (rows === 1 ? " row" : " rows") + "):\n" + data + "\n\nQuestion: " + question;
 }
+
+/** Tables with at least this many rows are numbered when numberRows is on. */
+export const NUMBER_ROWS_FROM = 20;
+export const ROW_NUMBER_NOTE = "Rows are numbered 1., 2., ... to help counting; the numbers are not part of the data, and answers should not quote rows.";
 
 /** True when payload is a simple CSV table without JDogo features. */
 export function isPlainTable(payload: string): boolean {
@@ -1038,11 +1073,11 @@ export function isPlainTable(payload: string): boolean {
 }
 
 /** Full prompt for one question over data, in the layout JDogo AUTO sends. */
-export function formatPrompt(data: unknown, question: string, plainCsv?: boolean): string {
+export function formatPrompt(data: unknown, question: string, plainCsv?: boolean, numberRows?: boolean): string {
   const payload = encodeLegibleKeys(data, question);
   if (plainCsv && isPlainTable(payload)) {
     return "Data:\n" + payload.slice(1) + "\n\nQuestion: " + question;
   }
-  return layoutCounted(instructionFor(payload), payload, question);
+  return layoutCounted(instructionFor(payload), payload, question, !!numberRows);
 }
 
