@@ -158,4 +158,20 @@ const d65 = "[".repeat(65) + "1" + "]".repeat(65);
 assert.ok(jdogo.docDecode(d64));
 assert.throws(() => jdogo.docDecode(d65), /depth/i);
 
+// Column choices that match the Java codec byte for byte (expected strings are Java's own output): a letter
+// before a prefix digit is one UTF-16 unit (never half of 𝐀), the digit is any Unicode Nd ('٣', not '²'), a
+// no-break space is not whitespace, and a non-empty value costs at least one token.
+for (const [col, want] of [
+  [["𝐀1", "𝐀2", "𝐀3"], "@c\n𝐀1\n𝐀2\n𝐀3"],
+  [["ab٣", "ab٤", "ab٥"], "@c^ab\n٣\n٤\n٥"],
+  [["xé²1", "xé²2", "xé²3"], "@c\nxé²1\nxé²2\nxé²3"],
+  [["é-", "é-", "é-\u00a0"], '@c^é-\n""\n""\n\u00a0'],
+  [[" é_", " é_", " ", " "], '@c@" é_";" "\n0\n0\n1\n1'],
+]) {
+  const rows = col.map((c) => ({ c }));
+  const enc = jdogo.docEncode(rows);
+  assert.strictEqual(enc, want, JSON.stringify(col));
+  assert.deepStrictEqual(jdogo.docDecode(enc), rows);
+}
+
 console.log("ALL JDogo 2.0 Document Codec TypeScript tests passed!");
