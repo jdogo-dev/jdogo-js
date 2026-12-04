@@ -33,6 +33,12 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: MCP proxy (@jdogo/mcp-proxy) against the spec 2.4 session vectors
+        working-directory: mcp-proxy
+        run: |
+          npm ci
+          npm run build
+          npm test
       - name: CLI
         run: |
           node bin/jdogo.js --version
