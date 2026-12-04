@@ -399,7 +399,12 @@ function snapSuffix(strs: string[], pfxLen: number): string {
 // ------------------------------------------------------------------ column choices (port of the Java codec's optimizeLeaf)
 
 const isLetter = (c: string) => /\p{L}/u.test(c);
-const isSpace = (c: string) => /\s/u.test(c);
+/** Java's Character.isWhitespace(char): Unicode space, line and paragraph separators except the no-break spaces
+ * (U+00A0, U+2007, U+202F), plus tab, line feed, U+000B, form feed, carriage return and U+001C..U+001F. */
+const isSpace = (c: string) =>
+  /[\t\n\v\f\r\u001c-\u001f]/.test(c) || (/[\p{Zs}\p{Zl}\p{Zp}]/u.test(c) && c !== "\u00a0" && c !== "\u2007" && c !== "\u202f");
+/** Java's Character.isDigit(char): any decimal digit (Unicode Nd), so '٣' counts and '²' does not. */
+const isDecimal = (c: string) => /\p{Nd}/u.test(c);
 
 /** The Java codec's calibrated token estimate: digit runs cost 1 per 3, letter runs 1 per 4, other symbols 1. */
 function tokEst(s: string): number {
@@ -422,7 +427,7 @@ function tokEst(s: string): number {
     }
     i = j;
   }
-  return tokens;
+  return n === 0 ? 0 : Math.max(1, tokens); // as Java: a non-empty value costs at least one token (a lone space too)
 }
 const tokEstStr = (s: string) => (s.length === 0 ? 1 : tokEst(s) + (needsQuoteRaw(s, false, false) ? 2 : 0));
 const rawAffix = (p: string) => (needsQuoteRaw(p, false, true) ? quote(p) : p);
@@ -444,7 +449,7 @@ function snapPrefix(strs: string[]): string {
   for (let i = 0; i < lcp.length; i++) {
     const c = lcp[i];
     if (BOUNDARY_SEPARATORS.includes(c)) best = i + 1;
-    else if (isLetter(c) && strs.every((s) => s.length > i + 1 && s[i + 1] >= "0" && s[i + 1] <= "9")) best = i + 1;
+    else if (isLetter(c) && strs.every((s) => s.length > i + 1 && isDecimal(s[i + 1]))) best = i + 1;
   }
   if (best > 0) {
     const code = lcp.charCodeAt(best - 1);
