@@ -4,6 +4,9 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 
 ## [Unreleased]
 
+- **New package `@jdogo/mcp-proxy`** (in `mcp-proxy/`): `npx @jdogo/mcp-proxy -- <server>` puts JDogo in front of any MCP server. It follows spec 2.4 byte for byte: it passes all 37 shared sessions in `mcp_proxy_vectors.json`, and a real session through it and through the Java proxy gives identical bytes and the same savings report. It uses exact o200k counts (`js-tiktoken`), which is why it is a separate package: `jdogo` itself keeps no dependencies.
+- The `spec/` pin moves to the spec 2.4 draft.
+
 ## [2.4.0] - 2026-12-03
 
 Implements spec 2.3.0. Every change below comes from the December 2026 model benchmark: 5 current models answered 1,009 questions each, and a held-out set checked the results on data no prompt was tuned on.
