@@ -4,6 +4,8 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 
 ## [Unreleased]
 
+- **`@jdogo/mcp-proxy` 3.0.0**, its first release: version `3.0.0` (was `3.0.0-dev.0`). The published package depends on `jdogo` `^3.0.0`; in the repository it keeps `file:..`, so CI tests the proxy against the current `jdogo` code.
+
 ## [3.0.0] - 2026-12-05
 
 The stable API. The package root is now the five calls every JDogo SDK shares, and everything else is a subpath that states its stability. The format does not change: spec 2.3.1, the same bytes as 2.4.
