@@ -4,6 +4,8 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 
 ## [Unreleased]
 
+- **Receipt, the same as Java's:** every receipt has `rejected`, the formats that were not offered and why (`does not round-trip` or `encode error`). `optimize(data, { tokenBudget })` adds `budgetTokens` and `overBudget` (whether the chosen text, instruction included, fits). The cheapest lossless text is chosen either way. New exported type `RejectedFormat`.
+
 - **New package `@jdogo/mcp-proxy`** (in `mcp-proxy/`): `npx @jdogo/mcp-proxy -- <server>` puts JDogo in front of any MCP server. It follows spec 2.4 byte for byte: it passes all 37 shared sessions in `mcp_proxy_vectors.json`, and a real session through it and through the Java proxy gives identical bytes and the same savings report. It uses exact o200k counts (`js-tiktoken`), which is why it is a separate package: `jdogo` itself keeps no dependencies.
 - The `spec/` pin moves to the spec 2.4 draft.
 
