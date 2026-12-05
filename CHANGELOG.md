@@ -4,7 +4,7 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 
 ## [Unreleased]
 
-## [3.0.0] - Unreleased
+## [3.0.0] - 2026-12-05
 
 The stable API. The package root is now the five calls every JDogo SDK shares, and everything else is a subpath that states its stability. The format does not change: spec 2.3.1, the same bytes as 2.4.
 
