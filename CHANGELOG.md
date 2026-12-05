@@ -4,21 +4,18 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 
 ## [Unreleased]
 
-- **`encode` and `optimize` take JSON data only** and throw the new `EncodeError` (a `JDogoError`) for anything else, naming the type and where it is (`Date at $[0]["created"]`). Before, a `Date`, `Map` or `Set` became `{}`, a function was written as its source, a symbol as `"Symbol(s)"`, and `toJSON` was ignored. A `BigInt` is still written as its exact integer, so `encode(decode(text))` works for integers beyond 2^53, which `decode` returns as `BigInt`; `optimize` now accepts them too (it threw a `TypeError`). `undefined` is now left out of objects and written null in arrays, as `JSON.stringify` does (it was written as null in objects). Class instances are written by their own properties, as before.
+## [3.0.0] - Unreleased
 
+The stable API. The package root is now the five calls every JDogo SDK shares, and everything else is a subpath that states its stability. The format does not change: spec 2.3.1, the same bytes as 2.4.
+
+- **`encode` and `optimize` take JSON data only** and throw the new `EncodeError` (a `JDogoError`) for anything else, naming the type and where it is (`Date at $[0]["created"]`). Before, a `Date`, `Map` or `Set` became `{}`, a function was written as its source, a symbol as `"Symbol(s)"`, and `toJSON` was ignored. A `BigInt` is still written as its exact integer, so `encode(decode(text))` works for integers beyond 2^53, which `decode` returns as `BigInt`; `optimize` now accepts them too (it threw a `TypeError`). `undefined` is now left out of objects and written null in arrays, as `JSON.stringify` does (it was written as null in objects). Class instances are written by their own properties, as before.
 - **Receipt, the same as Java's:** every receipt has `rejected`, the formats that were not offered and why (`does not round-trip` or `encode error`). `optimize(data, { tokenBudget })` adds `budgetTokens` and `overBudget` (whether the chosen text, instruction included, fits). The cheapest lossless text is chosen either way. New exported type `RejectedFormat`.
 - **Release hardening:** the publishing job runs in the `release` environment. Add required reviewers and move any publishing secrets there (see the hub's RELEASING.md), so a tag cannot publish without an approval.
 - **`@jdogo/mcp-proxy` on the 3.0 API** (`encode` / `decode` from `jdogo`, `instructionFor` from `jdogo/prompt`), version `3.0.0-dev.0`. In the repository it depends on the `jdogo` package beside it (`file:..`), so its CI tests the current code instead of `jdogo` 2.4.0 from npm; `prepublishOnly` refuses to publish until the dependency is a released version. Still 37 of 37 spec 2.4 sessions byte for byte, and the same bytes and report as the Java proxy.
 - **Proxy: no shell on Windows.** The server was started with `shell: true` on Windows, so `cmd.exe` re-parsed its arguments: a space, quote or `&` could split one argument or start another command. Now `.cmd` launchers run through `cmd.exe /d /s /c` with every argument quoted and escaped (tested), and POSIX uses no shell at all.
 - **Proxy: backpressure both ways.** A client that reads slowly no longer makes the proxy buffer the server's output in memory (354 MB in the new test before, 59 MB now), and a server that reads slowly pauses the client's input.
-
 - **New package `@jdogo/mcp-proxy`** (in `mcp-proxy/`): `npx @jdogo/mcp-proxy -- <server>` puts JDogo in front of any MCP server. It follows spec 2.4 byte for byte: it passes all 37 shared sessions in `mcp_proxy_vectors.json`, and a real session through it and through the Java proxy gives identical bytes and the same savings report. It uses exact o200k counts (`js-tiktoken`), which is why it is a separate package: `jdogo` itself keeps no dependencies.
 - The `spec/` pin moves to the spec 2.4 draft.
-
-## [3.0.0] - Unreleased
-
-The stable API. The package root is now the five calls every JDogo SDK shares, and everything else is a subpath that states its stability. The format does not change: spec 2.3.1, the same bytes as 2.4.
-
 - **Stable core:** `encode`, `decode`, `optimize`, `ask`, `onReceipt`, plus `VERSION` and `MAX_DEPTH`.
 - **Subpaths:** `jdogo/stream` and `jdogo/integrations` (stable), `jdogo/compute` and `jdogo/prompt` (beta), `jdogo/experimental` (context, providers). `package.json` now has an `exports` map (with `typesVersions` for older TypeScript resolution), so internal files such as `jdogo/dist/doc` can no longer be imported.
 - **Types:** `Receipt` (was `OptimizationReceipt`), `OptimizeResult` (was `OptimizationResult`), `AskOptions`, `EncodeOptions`, and the errors `JDogoError`, `DecodeError` and `LimitError`. Every malformed input in the fuzz regression list now throws a `JDogoError`.
