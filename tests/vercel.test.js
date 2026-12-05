@@ -1,5 +1,5 @@
 const assert = require("assert");
-const { createJDogoStreamTransformer } = require("../dist/index");
+const { createJDogoStreamTransformer } = require("../dist/api/integrations");
 
 async function runTest() {
   console.log("Running Vercel AI SDK and Web Streams Integration Test...");
@@ -18,8 +18,9 @@ async function runTest() {
   })();
 
   // Stream chunks as if from OpenAI/Anthropic/Vercel streaming response
-  await writer.write("@id,name,role\n1|Al");
-  await writer.write("ice|ADMIN\n2|Bob|");
+  // A model's streamed JDogo table, split mid-row as tokens arrive
+  await writer.write("@id,name,role\n1,Al");
+  await writer.write("ice,ADMIN\n2,Bob,");
   await writer.write("USER\n");
   await writer.close();
 

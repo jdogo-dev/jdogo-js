@@ -3,9 +3,9 @@
  * Supports Express, Next.js App Router, Fastify, and Web standard Fetch API.
  */
 
-import { compactEncode, compactDecode } from "./compact";
 import { typedEncode, typedDecode } from "./typed";
-import { encode as docEncode, decode as docDecode, looksV1 } from "./doc";
+import { encode as docEncode } from "./doc";
+import { readAuto } from "./read";
 
 export const APPLICATION_JDOGO = "application/jdogo";
 export const APPLICATION_JDOGO_COMPACT = "application/jdogo+compact";
@@ -26,19 +26,13 @@ export function parseJDogoBody(text: string, mediaType?: string): unknown {
   if ((mediaType && mediaType.includes("typed")) || text.trim().startsWith("!JDOGO/2")) {
     return typedDecode(text);
   }
-  // 2.x document first (it also reads plain JSON); 1.x only for text that carries 1.x markers
-  try {
-    return docDecode(text);
-  } catch (e) {
-    if (looksV1(text)) return compactDecode(text);
-    throw e;
-  }
+  return readAuto(text);
 }
 
-export function formatJDogoBody(data: unknown, mode: "compact" | "typed" | "v1" = "compact"): string {
+export function formatJDogoBody(data: unknown, mode: "compact" | "typed" = "compact"): string {
   if (mode === "typed") return typedEncode(data);
-  if (mode === "v1") return compactEncode(data); // the old 1.x format, for clients that cannot read 2.x yet
-  return docEncode(data); // lossless 2.x document
+  if (mode !== "compact") throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact or typed`);
+  return docEncode(data); // the lossless document
 }
 
 /**

@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const assert = require("assert");
-const { runCompute, verifyResult, generateSchemaCard, parseComputeAnswer, questionForCompute } = require("../dist");
+const { runCompute, verifyResult, generateSchemaCard, parseComputeAnswer, questionForCompute } = require("./_internal");
 
 console.log("=== Running Cross-Language Compute Conformance Test (TypeScript / JS) ===");
 

@@ -3,8 +3,6 @@
  * Provides zero-shot system prompts, tool call wrappers, and LLM context utilities.
  */
 
-import { compactEncode } from "./compact";
-import { JDOGO_LLM_INSTRUCTION } from "./optimizer";
 import { typedEncode } from "./typed";
 import { encode as docEncode } from "./doc";
 import { encodeLegibleKeys, instructionFor, tableRows, layoutCounted, isPlainTable } from "./legible";
@@ -20,6 +18,15 @@ To maximize bandwidth and token efficiency, structured data is communicated usin
 - Null values are represented as ~.
 When responding with structured tabular datasets, emit strictly formatted JDogo without markdown fences unless specifically requested.`;
 
+/** How the prompt helpers write data: "auto" / "legible" (the measured prompt layout), "compact" / "doc" (the document) or "typed". */
+export type PromptMode = "compact" | "auto" | "legible" | "doc" | "typed";
+
+const PROMPT_MODES = new Set(["compact", "auto", "legible", "doc", "typed"]);
+
+function checkPromptMode(mode: string): void {
+  if (!PROMPT_MODES.has(mode)) throw new Error(`unknown mode ${JSON.stringify(mode)}: use auto, legible, compact or typed`);
+}
+
 export function getSystemPromptHeader(): string {
   return STANDARD_JDOGO_SYSTEM_PROMPT.trim();
 }
@@ -27,9 +34,10 @@ export function getSystemPromptHeader(): string {
 export function wrapToolOutput(
   data: unknown,
   maxTokens?: number,
-  mode: "compact" | "auto" | "legible" | "doc" | "typed" | "v1" = "auto",
+  mode: PromptMode = "auto",
   includeInstruction: boolean = true
 ): string {
+  checkPromptMode(mode);
   if (data === null || data === undefined) {
     return "~";
   }
@@ -48,10 +56,8 @@ export function wrapToolOutput(
     encoded = docEncode(data);
   } else if (mode === "typed") {
     encoded = typedEncode(data);
-  } else if (mode === "v1") {
-    encoded = compactEncode(data); // the old pipe format, only when asked for
   } else {
-    encoded = docEncode(data); // "compact": the lossless 2.x document
+    encoded = docEncode(data); // "compact": the lossless document
   }
 
   if (maxTokens && maxTokens > 0) {
@@ -74,8 +80,6 @@ export function wrapToolOutput(
           subEnc = docEncode(truncated);
         } else if (mode === "typed") {
           subEnc = typedEncode(truncated);
-        } else if (mode === "v1") {
-          subEnc = compactEncode(truncated);
         } else {
           subEnc = docEncode(truncated);
         }
@@ -92,8 +96,9 @@ export function wrapToolOutput(
 
 export function compressContext(
   contextItems: unknown[],
-  mode: "compact" | "auto" | "legible" | "doc" | "typed" | "v1" = "auto"
+  mode: PromptMode = "auto"
 ): string {
+  checkPromptMode(mode);
   if (!contextItems || contextItems.length === 0) {
     return "";
   }
@@ -128,8 +133,6 @@ export function compressContext(
     body = docEncode(extracted);
   } else if (mode === "typed") {
     body = typedEncode(extracted);
-  } else if (mode === "v1") {
-    return `${JDOGO_LLM_INSTRUCTION}\n\n[CONTEXT DATA]:\n${compactEncode(extracted)}`;
   } else {
     body = docEncode(extracted);
   }
@@ -215,7 +218,7 @@ function findIdColumn(data: unknown, idColumn?: string): string | null {
 }
 
 export interface QueryPromptOptions {
-  mode?: "compact" | "auto" | "legible" | "doc" | "typed" | "v1";
+  mode?: PromptMode;
   grounded?: boolean;
   idColumn?: string;
   groundMaxRows?: number;
@@ -227,10 +230,10 @@ export interface QueryPromptOptions {
 export function formatQueryPrompt(
   question: string,
   data: unknown,
-  optionsOrMode: QueryPromptOptions | "compact" | "auto" | "legible" | "doc" | "typed" | "v1" = "auto",
+  optionsOrMode: QueryPromptOptions | PromptMode = "auto",
   legacyGrounded?: boolean
 ): string {
-  let mode: "compact" | "auto" | "legible" | "doc" | "typed" | "v1" = "auto";
+  let mode: PromptMode = "auto";
   let grounded = false;
   let idColumn: string | undefined;
   let groundMaxRows = 200;
@@ -249,6 +252,7 @@ export function formatQueryPrompt(
     if (optionsOrMode.numberRows !== undefined) numberRows = optionsOrMode.numberRows;
   }
 
+  checkPromptMode(mode);
   // 1. Encode body (uses original question for legible key optimizations)
   let body: string;
   if (mode === "auto" || mode === "legible") {
@@ -257,8 +261,6 @@ export function formatQueryPrompt(
     body = (typeof data === "object" && data !== null) ? typedEncode(data) : String(data);
   } else if (mode === "doc") {
     body = (typeof data === "object" && data !== null) ? docEncode(data) : String(data);
-  } else if (mode === "v1") {
-    body = (typeof data === "object" && data !== null) ? compactEncode(data) : String(data);
   } else {
     body = (typeof data === "object" && data !== null) ? docEncode(data) : String(data);
   }
@@ -344,6 +346,17 @@ function verifyComputeResult(expr: string, data: unknown, compVal: any): string 
 
 export type AskLlmCallable = (prompt: string) => Promise<any> | any;
 
+export interface AskOptions {
+  /** Let the model read the rows when it cannot write an expression (default true). */
+  fallbackEnabled?: boolean;
+  /** How rows are written when the model reads them (default "auto"). */
+  mode?: PromptMode;
+  /** Ask count questions with the ids listed first (default false). */
+  grounded?: boolean;
+  /** Allow group-by, top N, rank, percent and median expressions (default false). */
+  allowGroupBy?: boolean;
+}
+
 function unpackLlmResponse(resp: any): { content: string; tokens: AskTokens | null } {
   if (resp === null || resp === undefined) {
     return { content: "", tokens: null };
@@ -403,12 +416,7 @@ export async function ask(
   question: string,
   data: unknown,
   llm: AskLlmCallable,
-  options?: {
-    fallbackEnabled?: boolean;
-    mode?: "compact" | "auto" | "legible" | "doc" | "typed";
-    grounded?: boolean;
-    allowGroupBy?: boolean;
-  }
+  options?: AskOptions
 ): Promise<AskResult> {
   const qClean = (question || "").trim();
   const fallbackEnabled = options?.fallbackEnabled !== false;

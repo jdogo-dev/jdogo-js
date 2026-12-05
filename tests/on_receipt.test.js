@@ -1,6 +1,6 @@
 // onReceipt: a listener sees every optimize() receipt and can never break optimize().
 const assert = require("assert");
-const { optimize, onReceipt, parse } = require("../dist/index.js");
+const { optimize, onReceipt, decode } = require("./_internal");
 
 const rows = Array.from({ length: 40 }, (_, i) => ({ id: i, name: "user " + i, active: i % 2 === 0 }));
 
@@ -34,7 +34,7 @@ stop = onReceipt(() => { throw new Error("metrics backend down"); });
 const res3 = optimize(rows);
 stop();
 console.warn = warn;
-assert.deepStrictEqual(parse(res3.text), rows);
+assert.deepStrictEqual(decode(res3.text), rows);
 assert.ok(warned.includes("metrics backend down"));
 
 assert.throws(() => onReceipt("nope"), TypeError);

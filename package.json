@@ -1,9 +1,55 @@
 {
   "name": "jdogo",
-  "version": "2.4.0",
+  "version": "3.0.0-dev.0",
   "description": "Compact, lossless text format for structured data: about half the tokens of JSON for language models, every value back exactly",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./stream": {
+      "types": "./dist/api/stream.d.ts",
+      "default": "./dist/api/stream.js"
+    },
+    "./integrations": {
+      "types": "./dist/api/integrations.d.ts",
+      "default": "./dist/api/integrations.js"
+    },
+    "./compute": {
+      "types": "./dist/api/compute.d.ts",
+      "default": "./dist/api/compute.js"
+    },
+    "./prompt": {
+      "types": "./dist/api/prompt.d.ts",
+      "default": "./dist/api/prompt.js"
+    },
+    "./experimental": {
+      "types": "./dist/api/experimental.d.ts",
+      "default": "./dist/api/experimental.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "stream": [
+        "dist/api/stream.d.ts"
+      ],
+      "integrations": [
+        "dist/api/integrations.d.ts"
+      ],
+      "compute": [
+        "dist/api/compute.d.ts"
+      ],
+      "prompt": [
+        "dist/api/prompt.d.ts"
+      ],
+      "experimental": [
+        "dist/api/experimental.d.ts"
+      ]
+    }
+  },
   "bin": {
     "jdogo": "./bin/jdogo.js"
   },
@@ -16,7 +62,7 @@
   "scripts": {
     "build": "tsc",
     "prepare": "tsc",
-    "test": "node tests/roundtrip.test.js && node tests/doc.test.js && node tests/doc_lossless.test.js && node tests/streaming.test.js && node tests/vercel.test.js && node tests/conformance.test.js && node tests/cli_ai.test.js && node tests/legible.test.js && node tests/compute_conformance.test.js && node tests/ask.test.js && node tests/adapters.test.js && node tests/context.test.js && node tests/providers.test.js && node tests/number_vectors.test.js && node tests/value_vectors.test.js && node tests/read_vectors.test.js && node tests/read_edge_cases.test.js && node tests/round_trip_vectors.test.js && node tests/optimizer_receipt.test.js && node tests/instruction_vectors.test.js && node tests/cli_epipe.test.js && node tests/on_receipt.test.js && node tests/time_deltas.test.js && node tests/time_vectors.test.js"
+    "test": "node tests/api_surface.test.js && node tests/roundtrip.test.js && node tests/doc.test.js && node tests/doc_lossless.test.js && node tests/iter_decode.test.js && node tests/streaming.test.js && node tests/vercel.test.js && node tests/conformance.test.js && node tests/cli_ai.test.js && node tests/legible.test.js && node tests/compute_conformance.test.js && node tests/ask.test.js && node tests/adapters.test.js && node tests/context.test.js && node tests/providers.test.js && node tests/number_vectors.test.js && node tests/value_vectors.test.js && node tests/read_vectors.test.js && node tests/read_edge_cases.test.js && node tests/round_trip_vectors.test.js && node tests/optimizer_receipt.test.js && node tests/instruction_vectors.test.js && node tests/cli_epipe.test.js && node tests/on_receipt.test.js && node tests/time_deltas.test.js && node tests/time_vectors.test.js"
   },
   "keywords": [
     "agents",

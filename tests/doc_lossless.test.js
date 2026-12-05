@@ -5,7 +5,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const { docEncode, docDecode, encodeReadable } = require("../dist/index.js");
+const { docEncode, docDecode, encode, JDogoError } = require("./_internal");
 
 const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "conformance_encode_vectors.json"), "utf8"));
 assert.ok(vectors.length >= 200);
@@ -19,7 +19,7 @@ for (const vec of vectors) {
   assert.strictEqual(cmp(docDecode(docEncode(vec.data))), cmp(vec.data), `${vec.id}: round trip changed the data`);
   assert.strictEqual(cmp(docDecode(vec.compact)), cmp(vec.data), `${vec.id}: Java compact output decoded differently`);
   // Readable mode: same text as Java's encodeLegibleKeys, and it decodes back.
-  const readable = encodeReadable(vec.data);
+  const readable = encode(vec.data, { mode: "readable" });
   if (vec.js_exact && vec.variants[0].question === null) assert.strictEqual(readable, vec.variants[0].legible_keys, `${vec.id}: readable text differs from Java`);
   assert.strictEqual(cmp(docDecode(readable)), cmp(vec.data), `${vec.id}: readable mode changed the data`);
   n++;
@@ -45,14 +45,14 @@ for (const data of regressions) {
   assert.strictEqual(exact(docDecode(docEncode(data))), exact(data), docEncode(data));
 }
 
-// Found by scripts/fuzz_malformed.py: bad input throws a plain Error (never a stack overflow, never a made-up value).
+// Found by scripts/fuzz_malformed.py: bad input throws a JDogoError (never a stack overflow, never a made-up value).
 for (const text of ["@a,b\n1", "@a@x;y\n9", "@a@x;y\n-1", "[,]", "[1,]", "{a:}", "@=", "@=a\n1,2", '"\\x41"', '"\\u00"0"',
   "[".repeat(100000), "@a{".repeat(20000) + "b",
   // verification pass: '@=' without its row, trailing comma in an object, overflow to Infinity, empty names
   "@=val", "@=a=1", "{a:1,}", "{k:x{,}y:z}", "1e707", "[1e400]", "@", "@{}", "@a{}", "@,b\n1,2",
   "@a+\n1\n+5", "@a+\n1\n0x10", '"\\u+001"', "@a[]?{b}\n[(1);]", "@a[]?{b}\n[;;]", "@a[]?{b}\n[x]",
   "@a+\n99999999999999999999", "@a+\n9223372036854775807\n1", "@a@x\n" + "1".repeat(12)]) {
-  assert.throws(() => docDecode(text), (e) => e.constructor === Error, `should reject: ${text.slice(0, 40)}`);
+  assert.throws(() => docDecode(text), (e) => e instanceof JDogoError, `should reject: ${text.slice(0, 40)}`);
 }
 assert.deepStrictEqual(docDecode("@a\r\n1\r\n2\r\n"), [{ a: 1 }, { a: 2 }]); // Windows line endings
 
