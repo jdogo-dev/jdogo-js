@@ -7,6 +7,43 @@ All notable changes to the TypeScript / JavaScript implementation. The format it
 - **New package `@jdogo/mcp-proxy`** (in `mcp-proxy/`): `npx @jdogo/mcp-proxy -- <server>` puts JDogo in front of any MCP server. It follows spec 2.4 byte for byte: it passes all 37 shared sessions in `mcp_proxy_vectors.json`, and a real session through it and through the Java proxy gives identical bytes and the same savings report. It uses exact o200k counts (`js-tiktoken`), which is why it is a separate package: `jdogo` itself keeps no dependencies.
 - The `spec/` pin moves to the spec 2.4 draft.
 
+## [3.0.0] - Unreleased
+
+The stable API. The package root is now the five calls every JDogo SDK shares, and everything else is a subpath that states its stability. The format does not change: spec 2.3.1, the same bytes as 2.4.
+
+- **Stable core:** `encode`, `decode`, `optimize`, `ask`, `onReceipt`, plus `VERSION` and `MAX_DEPTH`.
+- **Subpaths:** `jdogo/stream` and `jdogo/integrations` (stable), `jdogo/compute` and `jdogo/prompt` (beta), `jdogo/experimental` (context, providers). `package.json` now has an `exports` map (with `typesVersions` for older TypeScript resolution), so internal files such as `jdogo/dist/doc` can no longer be imported.
+- **Types:** `Receipt` (was `OptimizationReceipt`), `OptimizeResult` (was `OptimizationResult`), `AskOptions`, `EncodeOptions`, and the errors `JDogoError`, `DecodeError` and `LimitError`. Every malformed input in the fuzz regression list now throws a `JDogoError`.
+- **No more 1.x writing:** `mode: "v1"` is gone from `encode`, the prompt helpers, the adapters, the HTTP middleware and the CLI, along with `JDOGO_LLM_INSTRUCTION`. Reading 1.x text still works, as spec 2.1 rule 10.3 requires.
+- **Streaming fix:** `createJDogoStreamTransformer` (Vercel AI SDK) read model output as 1.x pipe rows, while the format instructions ask models for comma-separated JDogo tables. It now reads tables with `StreamReader`, the same rules as `decode()`. `StreamingJDogoDecoder` (a 1.x stream reader) is removed.
+- **Stricter:** `encode(data, { mode, timeDeltas })` takes an options object; `timeDeltas` with a non-compact mode throws; prompt helpers throw on unknown modes; the CLI reads 1.x text only when it carries a 1.x marker, as `decode()` does.
+- **Tests:** `iter_decode.test.js` now runs in `npm test` (it existed but was never run), and `api_surface.test.js` pins the root and every subpath.
+
+### Upgrading from 2.x
+
+| 2.x | 3.0 |
+|---|---|
+| `stringify(x)`, `docEncode(x)`, `JDogo.encode(x)` | `encode(x)` |
+| `parse(s)`, `docDecode(s)`, `typedDecode(s)`, `JDogo.decode(s)` | `decode(s)` |
+| `stringify(x, "readable")`, `encodeReadable(x)`, `encodeLegibleKeys(x)` | `encode(x, { mode: "readable" })` |
+| `stringify(x, "typed")`, `typedEncode(x)` | `encode(x, { mode: "typed" })` |
+| `stringify(x, "compact", { timeDeltas: true })` | `encode(x, { timeDeltas: true })` |
+| `stringify(x, "v1")`, `compactEncode`, `compactDecode`, `JDOGO_LLM_INSTRUCTION`, `StreamingJDogoDecoder` | removed (1.x); `decode` still reads 1.x text |
+| `OptimizationResult`, `OptimizationReceipt` | `OptimizeResult`, `Receipt` |
+| `optimizePrompt(template, x)` | `optimize(x).text` in your template, with `instructionFor(text)` from `jdogo/prompt` when `receipt.chosen` is not `"json"` |
+| `calculateSavings(x)` | `optimize(x).receipt` (`candidates`, `savedTokens`, `savedPercent`) |
+| `toColumnar(s)` | `decode(s)` and map the columns yourself |
+| `DocStreamReader`, `DocStreamWriter`, `iterDocDecode` | `StreamReader`, `StreamWriter`, `iterDecode` from `jdogo/stream` |
+| `createJDogoStreamTransformer`, `createJDogoTool`, `compressDocuments` | `jdogo/integrations` |
+| `jdogoExpressMiddleware`, `jdogoResponse`, `parseJDogoBody`, `formatJDogoBody` | `expressMiddleware`, `httpResponse`, `parseBody`, `formatBody` from `jdogo/integrations` |
+| `toSchemaCard(rows)`, `generateSchemaCard(rows)` | `schemaCard(rows)` from `jdogo/compute` |
+| `runCompute`, `verifyResult`, `ground`, `formatQueryPrompt`, `formatComputePrompt`, `parseComputeAnswer`, `parseGroundedAnswer`, `isCountQuestion`, `COMPUTE_INSTRUCTION`, … | `jdogo/compute` |
+| `estimateTokens`, `instructionFor`, `formatPrompt`, `isPlainTable`, `getSystemPromptHeader`, `STANDARD_JDOGO_SYSTEM_PROMPT`, `wrapToolOutput`, `compressContext` | `jdogo/prompt` (`encodeLegibleKeysDense` is `encodeDense`) |
+| `context`, `providers` | `jdogo/experimental` |
+| the compute parser classes (`Token`, `Parser`, `evalCond`, …), the `legible` namespace and its constants, `readAuto`, `looksV1`, `runCli`, `CLI_VERSION`, `DEFAULT_MAX_*` | internal |
+
+**`@jdogo/mcp-proxy`** keeps depending on `jdogo` 2.4 until 3.0 is published; then its import changes to `encode` / `decode` from `jdogo` and `instructionFor` from `jdogo/prompt`.
+
 ## [2.4.0] - 2026-12-03
 
 Implements spec 2.3.0. Every change below comes from the December 2026 model benchmark: 5 current models answered 1,009 questions each, and a held-out set checked the results on data no prompt was tuned on.

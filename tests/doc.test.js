@@ -1,5 +1,5 @@
 const assert = require("assert");
-const jdogo = require("../dist/index");
+const jdogo = require("./_internal");
 
 console.log("=== Testing JDogo 2.0 Document Codec (TypeScript) ===");
 
@@ -89,9 +89,9 @@ const keyedEnc = jdogo.docEncode(keyed);
 assert(keyedEnc.startsWith("@{}"));
 assert.deepStrictEqual(jdogo.docDecode(keyedEnc), keyed);
 
-// 9. Unified parse() decodes both 2.0 doc and 1.0 pipe
-assert.deepStrictEqual(jdogo.parse(flatEnc), flatData);
-assert.deepStrictEqual(jdogo.parse("@id,name\n1|Alice\n2|Bob"), [
+// 9. Unified decode() decodes both 2.0 doc and 1.0 pipe
+assert.deepStrictEqual(jdogo.decode(flatEnc), flatData);
+assert.deepStrictEqual(jdogo.decode("@id,name\n1|Alice\n2|Bob"), [
   { id: 1, name: "Alice" },
   { id: 2, name: "Bob" }
 ]);

@@ -8,9 +8,9 @@ declare function require(module: string): any;
 const fs = typeof require !== "undefined" ? require("fs") : null;
 const path = typeof require !== "undefined" ? require("path") : null;
 
-import { compactEncode, compactDecode } from "./compact";
-import { typedEncode, typedDecode } from "./typed";
-import { encode as docEncode, decode as docDecode } from "./doc";
+import { typedEncode } from "./typed";
+import { encode as docEncode } from "./doc";
+import { readAuto } from "./read";
 import { encodeLegibleKeys } from "./legible";
 import { estimateTokens } from "./optimizer";
 import { generateSchemaCard, runCompute } from "./compute";
@@ -41,29 +41,20 @@ function writeOutput(content: string, outPath?: string): void {
   }
 }
 
-// Same reader as parse(): typed, 2.x documents, then the 1.x format as a fallback.
+// Same reader as decode(): typed text, documents, then 1.x text that carries a 1.x marker.
 function decodeAny(text: string): unknown {
-  const trimmed = text.trim();
-  if (trimmed.startsWith("!JDOGO/2")) {
-    return typedDecode(trimmed);
-  }
-  try {
-    return docDecode(trimmed);
-  } catch {
-    return compactDecode(trimmed);
-  }
+  return readAuto(text.trim());
 }
 
-type CliMode = "compact" | "readable" | "typed" | "v1" | "doc";
+type CliMode = "compact" | "readable" | "typed" | "doc";
 
 function encodeAs(data: unknown, mode: CliMode): string {
   switch (mode) {
     case "readable": return encodeLegibleKeys(data);
     case "typed": return typedEncode(data);
-    case "v1": return compactEncode(data);
     case "compact":
     case "doc": return docEncode(data);
-    default: throw new Error(`Unknown mode "${mode}". Use compact, readable, typed or v1.`);
+    default: throw new Error(`Unknown mode "${mode}". Use compact, readable or typed.`);
   }
 }
 
@@ -335,7 +326,7 @@ function printHelp(): void {
 JDogo CLI: Ultra-compact, LLM-optimized serialization and context management.
 
 Commands:
-  compact     Encode JSON to JDogo (-m compact|readable|typed|v1, -r for readable)
+  compact     Encode JSON to JDogo (-m compact|readable|typed, -r for readable)
   decode      Decode JDogo string to JSON
   schemacard  Generate a compact JDogo Schema Card from tabular data
   eval        Execute an AST query expression locally over tabular data

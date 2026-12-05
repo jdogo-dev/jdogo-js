@@ -1,5 +1,5 @@
 const assert = require("assert");
-const { toSchemaCard, createJDogoTool, compressDocuments } = require("../dist/index");
+const { generateSchemaCard, createJDogoTool, compressDocuments } = require("./_internal");
 
 async function runTest() {
   console.log("Running TypeScript Adapters & Tools Test...");
@@ -10,8 +10,8 @@ async function runTest() {
     { dept: "Sales", salary: 110000, active: false }
   ];
 
-  // 1. toSchemaCard
-  const card = toSchemaCard(data);
+  // 1. generateSchemaCard
+  const card = generateSchemaCard(data);
   assert.ok(card.includes("Table: 3 rows"), "Card must include table row count");
   assert.ok(card.includes("dept"), "Card must include dept column");
   assert.ok(card.includes("salary"), "Card must include salary column");

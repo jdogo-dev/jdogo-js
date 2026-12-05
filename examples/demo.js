@@ -1,4 +1,4 @@
-const { JDogo } = require("../dist/index");
+const jdogo = require("jdogo");
 
 // Agent Swarm Task Pipeline Data
 const agentTrace = [
@@ -8,16 +8,20 @@ const agentTrace = [
 ];
 
 const rawJson = JSON.stringify(agentTrace, null, 2);
-const jdogoText = JDogo.encode(agentTrace);
+const jdogoText = jdogo.encode(agentTrace);
 
 console.log("=== Raw JSON Trace ===");
 console.log(rawJson);
 console.log(`Chars: ${rawJson.length}\n`);
 
-console.log("=== JDogo 2.0 Streaming Wire ===");
+console.log("=== JDogo ===");
 console.log(jdogoText);
 console.log(`Chars: ${jdogoText.length}`);
 console.log(`Overhead Reduction: ${(100 - (jdogoText.length / rawJson.length) * 100).toFixed(1)}%\n`);
 
-console.log("=== Zero-Copy Columnar Vectors ===");
-console.log(JDogo.toColumnar(jdogoText));
+console.log("=== Read It Back ===");
+console.log(JSON.stringify(jdogo.decode(jdogoText)) === JSON.stringify(agentTrace));
+
+console.log("\n=== What optimize() Would Send ===");
+const { receipt } = jdogo.optimize(agentTrace);
+console.log(`${receipt.chosen} - ${receipt.reason} - ${receipt.savedTokens} tokens saved`);

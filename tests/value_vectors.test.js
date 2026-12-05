@@ -2,7 +2,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const { doc } = require("../dist/index.js");
+const { doc } = require("./_internal");
 
 const V = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "value_vectors.json"), "utf8"));
 for (const c of V.standalone) {

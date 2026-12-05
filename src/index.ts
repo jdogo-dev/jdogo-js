@@ -1,128 +1,77 @@
 /**
- * JDogo TypeScript / JavaScript SDK
- * Ultra-compact, LLM-optimized serialization format.
+ * JDogo: send your data to a language model in fewer tokens, and get answers you can check.
+ *
+ * The stable core (the same five calls in every JDogo SDK):
+ *
+ *   encode(data)               data -> JDogo text, lossless
+ *   decode(text)               JDogo text (or JSON) -> data
+ *   optimize(data)             the cheapest lossless text for a prompt, with a receipt
+ *   ask(question, rows, llm)   an answer computed over your rows, with an independent check
+ *   onReceipt(listener)        one listener for every optimize() receipt
+ *
+ * Everything else is in a subpath that states its stability: "jdogo/stream" and "jdogo/integrations"
+ * (stable), "jdogo/compute" and "jdogo/prompt" (beta), "jdogo/experimental".
  */
 
-export * from "./compact";
-export * from "./typed";
-export * from "./optimizer";
-export * from "./streaming";
-export * from "./vercel";
-export * from "./ai";
-export * from "./compute";
-export * from "./middleware";
-export * from "./adapters";
-export * from "./cli";
-export * as doc from "./doc";
-export * as context from "./context";
-export * as providers from "./providers";
-export { encode as docEncode, decode as docDecode, iterDecode as iterDocDecode, DocStreamReader, DocStreamWriter, looksV1 } from "./doc";
-export type { EncodeOptions } from "./doc";
-
-import { compactEncode, compactDecode } from "./compact";
+import { encode as docEncode } from "./doc";
 import { encodeLegibleKeys } from "./legible";
-import { typedEncode, typedDecode } from "./typed";
-import { encode as docEncode, decode as docDecode, looksV1 } from "./doc";
-import type { EncodeOptions } from "./doc";
+import { typedEncode } from "./typed";
+import { readAuto } from "./read";
+import { JDogoError, DecodeError, LimitError } from "./errors";
 
-/**
- * Readable JDogo: full key names and full values, with no deltas, hoisted prefixes or ditto marks.
- * Larger than docEncode, but easy to read in logs. Decode it with docDecode. Same output as the
- * Java (DocCodec.encodeLegibleKeys) and Python (encode_readable) SDKs.
- */
-export function encodeReadable(obj: unknown): string {
-  return encodeLegibleKeys(obj);
-}
+export { optimize, onReceipt } from "./optimizer";
+export type { OptimizeResult, OptimizeOptions, Receipt, CandidateFormat } from "./optimizer";
+export { ask } from "./ai";
+export type { AskResult, AskOptions, AskLlmCallable, AskTokens, PromptMode } from "./ai";
+export { JDogoError, DecodeError, LimitError };
 
+/** The version of this package. */
+declare const require: any;
+export const VERSION: string = require("../package.json").version;
+
+/** Values nested deeper than this are refused by encode() and by every JDogo decoder. */
 export const MAX_DEPTH = 64;
 
-/** Refuse values nested deeper than every JDogo decoder reads, so stringify never writes text parse would reject. */
+export interface EncodeOptions {
+  /** "compact" (default, the smallest text), "readable" (full keys and values, for logs) or "typed" (the compact text after a '!JDOGO/2 @doc' line). */
+  mode?: "compact" | "readable" | "typed";
+  /** Compact only: write columns of UTC timestamps as '+t' differences. Readers before spec 2.2 (JDogo 2.3) reject such text. */
+  timeDeltas?: boolean;
+}
+
 function checkDepth(obj: unknown, maxDepth: number = MAX_DEPTH): void {
   const stack: Array<[unknown, number]> = [[obj, 1]];
   while (stack.length) {
     const [v, d] = stack.pop()!;
     if (v === null || typeof v !== "object") continue;
-    if (d > maxDepth) throw new Error(`Maximum recursion depth exceeded: ${d} > ${maxDepth}`);
+    if (d > maxDepth) throw new LimitError(`Maximum nesting depth exceeded: ${d} > ${maxDepth}`);
     const children = Array.isArray(v) ? v : Object.values(v as Record<string, unknown>);
     for (const c of children) stack.push([c, d + 1]);
   }
 }
 
-export type StringifyMode = "compact" | "typed" | "readable" | "v1";
-
-/**
- * Serialize to JDogo text. "compact" (default) is the lossless document format, the same text as
- * docEncode and Java's DocCodec.encode. "v1" writes the older 1.x pipe-delimited format, kept only
- * for systems that still read it; it is not lossless. options.timeDeltas (compact only, spec 2.2) writes
- * columns of canonical UTC timestamps as '+t' differences; readers on spec 2.1 reject such documents.
- */
-export function stringify(obj: unknown, mode: StringifyMode = "compact", options: EncodeOptions = {}): string {
-  if (mode !== "v1") checkDepth(obj);
-  switch (mode) {
-    case "typed": return typedEncode(obj);
-    case "readable": return encodeLegibleKeys(obj);
-    case "v1": return compactEncode(obj);
-    case "compact": return docEncode(obj, options);
-    default: throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, typed, readable or v1`);
+/** Write a value as JDogo text. Every value reads back exactly with decode(). */
+export function encode(data: unknown, options: EncodeOptions = {}): string {
+  const mode = options.mode ?? "compact";
+  if (mode !== "compact" && mode !== "readable" && mode !== "typed") {
+    throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, readable or typed`);
   }
+  if (options.timeDeltas && mode !== "compact") throw new Error("timeDeltas works with mode \"compact\" only");
+  checkDepth(data);
+  if (mode === "typed") return typedEncode(data);
+  if (mode === "readable") return encodeLegibleKeys(data);
+  return docEncode(data, { timeDeltas: options.timeDeltas === true });
 }
 
 /**
- * Parse JDogo text. format "auto" (default) reads typed (!JDOGO/2) and document text, and falls
- * back to the 1.x reader when the text is not a valid document, so older text still parses.
+ * Read JDogo text back to values: compact, readable and typed text, any JSON, and text written by JDogo 1.x.
+ * Anything else throws DecodeError; nothing is guessed.
  */
-/** Reads a 2.x document (which includes any JSON) or typed text. Text written by 1.x still loads: when it is
- *  not a valid document and carries a 1.x marker ('|'-separated rows), the 1.x reader is used. Anything
- *  else that does not parse throws; it is never turned into made-up values. */
-export function parse(text: string, format: "auto" | "doc" | "v1" = "auto"): unknown {
-  if (format === "v1") return compactDecode(text);
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  if (text.trim().startsWith("!JDOGO/2")) return typedDecode(text);
-  if (format === "doc") return docDecode(text);
-  if (format !== "auto") throw new Error(`unknown format ${JSON.stringify(format)}: use auto, doc or v1`);
-  return readAuto(text);
-}
-
-/** The reading rule parse() and the HTTP middleware share. */
-export function readAuto(text: string): unknown {
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  if (text.trim().startsWith("!JDOGO/2")) return typedDecode(text);
+export function decode(text: string): unknown {
   try {
-    return docDecode(text);
+    return readAuto(text);
   } catch (e) {
-    if (looksV1(text)) return compactDecode(text);
-    throw e;
+    if (e instanceof JDogoError) throw e;
+    throw new DecodeError(e instanceof Error ? e.message : String(e));
   }
 }
-
-export function toColumnar(text: string): Record<string, unknown[]> {
-  const rows = parse(text);
-  if (!Array.isArray(rows) || rows.length === 0 || typeof rows[0] !== "object" || rows[0] === null) {
-    return {};
-  }
-  const cols = Object.keys(rows[0]);
-  const res: Record<string, unknown[]> = {};
-  for (const c of cols) res[c] = [];
-  for (const r of rows) {
-    for (const c of cols) {
-      res[c].push((r as Record<string, unknown>)[c]);
-    }
-  }
-  return res;
-}
-
-export const encode = (obj: unknown, mode: StringifyMode = "compact"): string => stringify(obj, mode);
-export const decode = (text: string, format: "auto" | "doc" | "v1" = "auto"): unknown => parse(text, format);
-
-export const JDogo = {
-  encode,
-  decode,
-  toColumnar,
-  stringify,
-  parse
-};
-
-
-
-export * as legible from "./legible";
-export { encodeLegibleKeys, encodeLegibleKeysDense, instructionFor, formatPrompt, isPlainTable } from "./legible";
