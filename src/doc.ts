@@ -34,6 +34,12 @@ interface Field {
   timeUnit?: number; // TIME: 0 = whole seconds ('+t'), 3 = milliseconds ('+t3')
   prev?: bigint | number;
   prevVal?: unknown;
+  // Copy sizes (spec 2.3.2 rule 8.1): the text as written of the constant, each dictionary entry, the prefix
+  // plus suffix, and the cell that a '^' repeats.
+  constSize?: number;
+  dictSizes?: number[];
+  affixSize?: number;
+  prevSize?: number;
 }
 
 interface Opts {
@@ -822,7 +828,7 @@ function encodeTable(
   maps: Array<Record<string, unknown>>,
   keys: string[] | null
 ): string | null {
-  for (const f of fields) { f.prev = undefined; f.prevVal = undefined; }
+  for (const f of fields) { f.prev = undefined; f.prevVal = undefined; f.prevSize = 0; }
   let out = prefix + writeHeaderSpecs(fields);
   for (let i = 0; i < maps.length; i++) {
     out += "\n";
@@ -905,17 +911,33 @@ export function encode(v: unknown, options: EncodeOptions = {}): string {
 
 // ------------------------------------------------------------------ decoder
 
+/** Spec 2.3.2 rule 8.2: characters a document may copy through constants, dictionaries, prefixes, suffixes and '^'. */
+export const DEFAULT_MAX_EXPANSION = 50_000_000;
+
 class Cursor {
   s: string;
   maxDepth: number;
   maxCollection: number;
+  maxExpansion: number;
+  expansion: number = 0;
   p: number = 0;
   depth: number = 0;
 
-  constructor(s: string, maxDepth: number, maxCollection: number) {
+  constructor(s: string, maxDepth: number, maxCollection: number, maxExpansion: number = DEFAULT_MAX_EXPANSION) {
     this.s = s;
     this.maxDepth = maxDepth;
     this.maxCollection = maxCollection;
+    this.maxExpansion = maxExpansion;
+  }
+
+  /** Counts a copied value (spec 2.3.2 rule 8.1) and fails past the expansion limit (rule 8.2). */
+  copy(size: number): void {
+    this.expansion += size;
+    if (this.expansion > this.maxExpansion) {
+      throw new LimitError(
+        `Maximum expansion exceeded: more than ${this.maxExpansion} characters copied by constants, dictionaries, prefixes, suffixes and '^' cells`
+      );
+    }
   }
 
   eof(): boolean {
@@ -944,53 +966,65 @@ class Cursor {
   }
 }
 
+const QUOTE_OR_ESCAPE = /["\\]/g;
+
 function parseQuoted(c: Cursor): string {
   c.expect('"');
+  const s = c.s;
   let out = "";
-  while (!c.eof()) {
-    const ch = c.peek();
-    c.p++;
-    if (ch === '"') return out;
-    if (ch === "\\") {
-      if (c.eof()) throw c.err("unterminated string escape");
-      const esc = c.peek();
-      c.p++;
-      switch (esc) {
-        case '"':
-        case "\\":
-        case "/":
-          out += esc;
-          break;
-        case "b":
-          out += "\b";
-          break;
-        case "f":
-          out += "\f";
-          break;
-        case "n":
-          out += "\n";
-          break;
-        case "r":
-          out += "\r";
-          break;
-        case "t":
-          out += "\t";
-          break;
-        case "u": {
-          const hex = c.s.slice(c.p, c.p + 4);
-          if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw c.err("invalid unicode escape");
-          c.p += 4;
-          out += String.fromCharCode(parseInt(hex, 16));
-          break;
-        }
-        default:
-          throw c.err(`invalid escape \\${esc}`); // as Java and Python: only JSON escapes are allowed
-      }
-    } else {
-      out += ch;
+  let p = c.p;
+  // Copy the runs between escapes in one slice each: appending one character at a time made a long string
+  // decode at about 5 MB/s.
+  for (;;) {
+    QUOTE_OR_ESCAPE.lastIndex = p;
+    const m = QUOTE_OR_ESCAPE.exec(s);
+    if (m === null) {
+      c.p = s.length;
+      throw c.err("unterminated quoted string");
     }
+    const at = m.index;
+    if (at > p) out += s.slice(p, at);
+    if (s.charCodeAt(at) === 34) {
+      c.p = at + 1;
+      return out;
+    }
+    c.p = at + 1;
+    if (c.eof()) throw c.err("unterminated string escape");
+    const esc = c.peek();
+    c.p++;
+    switch (esc) {
+      case '"':
+      case "\\":
+      case "/":
+        out += esc;
+        break;
+      case "b":
+        out += "\b";
+        break;
+      case "f":
+        out += "\f";
+        break;
+      case "n":
+        out += "\n";
+        break;
+      case "r":
+        out += "\r";
+        break;
+      case "t":
+        out += "\t";
+        break;
+      case "u": {
+        const hex = s.slice(c.p, c.p + 4);
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw c.err("invalid unicode escape");
+        c.p += 4;
+        out += String.fromCharCode(parseInt(hex, 16));
+        break;
+      }
+      default:
+        throw c.err(`invalid escape \\${esc}`); // as Java and Python: only JSON escapes are allowed
+    }
+    p = c.p;
   }
-  throw c.err("unterminated quoted string");
 }
 
 /**
@@ -1007,6 +1041,13 @@ function skipWs(c: Cursor, newlines = false): void {
     else break;
   }
   c.p = p;
+}
+
+/** The length of s[start, end) without the spaces and tabs at its end (rule 8.1: text as written). */
+function writtenSize(s: string, start: number, end: number): number {
+  let code: number;
+  while (end > start && ((code = s.charCodeAt(end - 1)) === 32 || code === 9)) end--;
+  return end - start;
 }
 
 /** Without a regex: this runs on every bare token. */
@@ -1229,8 +1270,12 @@ function parseSpec(c: Cursor): Field {
     }
     case "=": {
       c.p++;
-      const v = parseValue(c, false);
+      skipWs(c);
+      const start = c.p;
+      const v = parseValueRaw(c, false);
       if (v === ABSENT) throw c.err("empty constant");
+      f.constSize = writtenSize(c.s, start, c.p);
+      skipWs(c);
       f.kind = CONST;
       f.constVal = v;
       break;
@@ -1239,9 +1284,12 @@ function parseSpec(c: Cursor): Field {
       c.p++;
       f.kind = DICT;
       f.dict = [];
+      f.dictSizes = [];
       while (true) {
         // Read like Java's readRaw: up to , ] } ; or the line end; ':' and brackets are text.
+        const start = c.p;
         f.dict.push(c.peek() === '"' ? parseQuoted(c) : parseValueToken(c, false));
+        f.dictSizes.push(writtenSize(c.s, start, c.p));
         if (!c.eof() && c.peek() === ";") {
           c.p++;
           continue;
@@ -1276,12 +1324,15 @@ function parseSpec(c: Cursor): Field {
         f.kind = PREFIX;
         let val: string;
         if (!c.eof() && c.peek() === '"') {
+          const start = c.p;
           val = parseQuoted(c);
+          f.affixSize = (f.affixSize ?? 0) + (c.p - start);
         } else {
           const stop = "+,}\n\r;" + (mod === "^" ? "$" : "^");
           const start = c.p;
           while (!c.eof() && stop.indexOf(c.peek()) < 0) c.p++;
           val = trimEnd(c.s.slice(start, c.p));
+          f.affixSize = (f.affixSize ?? 0) + val.length;
         }
         if (mod === "^") f.prefix = val;
         else f.suffix = val;
@@ -1303,6 +1354,7 @@ function parseFields(
 ): void {
   for (const f of fields) {
     if (f.kind === CONST) {
+      c.copy(f.constSize ?? 0);
       target[f.name] = copyDeep(f.constVal); // each row gets its own copy of a constant list or object
       continue;
     }
@@ -1396,13 +1448,16 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
     const idxTok = parseToken(c, inWrap);
     // As Java: an index outside the dictionary is an error, not a value.
     if (!/^[0-9]+$/.test(idxTok) || Number(idxTok) >= (f.dict?.length ?? 0)) throw c.err(`dictionary index out of range: ${idxTok}`);
-    return (f.dict as string[])[Number(idxTok)];
+    const i = Number(idxTok);
+    c.copy((f.dictSizes as number[])[i]);
+    return (f.dict as string[])[i];
   }
   if (f.kind === PREFIX) {
     if (!c.eof() && c.peek() === "~") {
       c.p++;
       return null;
     }
+    c.copy(f.affixSize ?? 0);
     if (f.delta) {
       const diffTok = parseToken(c, inWrap);
       const diff = deltaInt(diffTok, c);
@@ -1440,12 +1495,15 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
     const nextChar = q < c.s.length ? c.s[q] : "";
     if (q >= c.s.length || nextChar === "," || nextChar === "]" || nextChar === "}" || nextChar === ";" || nextChar === "\n" || nextChar === "\r" || (inWrap && nextChar === ")")) {
       c.p++;
+      c.copy(f.prevSize ?? 0);
       return f.prevVal;
     }
   }
+  const start = c.p;
   const v = parseValueRaw(c, inWrap); // parseFields has skipped the spaces before the cell
   if (v !== ABSENT) {
     f.prevVal = v;
+    f.prevSize = writtenSize(c.s, start, c.p);
     if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32) skipWs(c);
   }
   return v;
@@ -1536,23 +1594,28 @@ function decodeHybrid(c: Cursor): Array<Record<string, unknown>> {
  * Decode a JDogo document. Limits match the other SDKs and the spec (depth 64, 100,000 items).
  * Bad input always throws a plain Error, even when a caller raises maxDepth past the JavaScript stack.
  */
-export function decode(text: string, maxDepth: number = 64, maxCollection: number = 100_000): unknown {
+export function decode(
+  text: string,
+  maxDepth: number = 64,
+  maxCollection: number = 100_000,
+  maxExpansion: number = DEFAULT_MAX_EXPANSION
+): unknown {
   try {
-    return decodeDocument(text, maxDepth, maxCollection);
+    return decodeDocument(text, maxDepth, maxCollection, maxExpansion);
   } catch (e) {
     if (e instanceof RangeError) throw new DecodeError("Invalid JDogo document: nesting is too deep for this JavaScript stack");
     throw e;
   }
 }
 
-function decodeDocument(text: string, maxDepth: number, maxCollection: number): unknown {
+function decodeDocument(text: string, maxDepth: number, maxCollection: number, maxExpansion: number): unknown {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1); // a byte-order mark is not part of the document
   let end = text.length;
   while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
   const s = end === text.length ? text : text.slice(0, end);
   if (!s || /^[ \t\r\n]*$/.test(s)) return null; // empty or whitespace only reads as nothing
 
-  const c = new Cursor(s, maxDepth, maxCollection);
+  const c = new Cursor(s, maxDepth, maxCollection, maxExpansion);
   if (!startsWithHeader(s)) {
     const v = parseValue(c, false, true);
     if (v === ABSENT) throw c.err("empty value");
@@ -1594,7 +1657,7 @@ function decodeDocument(text: string, maxDepth: number, maxCollection: number): 
   }
 
   const fields = parseSpecs(c);
-  for (const f of fields) { f.prev = undefined; f.prevVal = undefined; }
+  for (const f of fields) { f.prev = undefined; f.prevVal = undefined; f.prevSize = 0; }
 
   if (mode === 0) {
     const rows: unknown[] = [];
@@ -1633,14 +1696,14 @@ function decodeDocument(text: string, maxDepth: number, maxCollection: number): 
   return map;
 }
 
-export function* iterDecode(text: string, maxDepth: number = 64): Generator<unknown> {
+export function* iterDecode(text: string, maxDepth: number = 64, maxExpansion: number = DEFAULT_MAX_EXPANSION): Generator<unknown> {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   let end = text.length;
   while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
   const s = end === text.length ? text : text.slice(0, end);
   if (!s || /^[ \t\r\n]*$/.test(s)) return;
 
-  const c = new Cursor(s, maxDepth, 100_000_000);
+  const c = new Cursor(s, maxDepth, 100_000_000, maxExpansion);
   if (!startsWithHeader(s)) {
     const v = parseValue(c, false, true);
     if (v === ABSENT) throw c.err("empty value");
@@ -1718,12 +1781,13 @@ export function* iterDecode(text: string, maxDepth: number = 64): Generator<unkn
   }
 
   const fields = parseSpecs(c);
-  for (const f of fields) { f.prev = undefined; f.prevVal = undefined; }
+  for (const f of fields) { f.prev = undefined; f.prevVal = undefined; f.prevSize = 0; }
 
   if (mode === 0) {
     while (!c.eof()) {
       c.expect("\n");
       const row: Record<string, unknown> = {};
+      c.expansion = 0; // per row in a streaming reader (spec 2.3.2 rule 8.2)
       parseFields(c, fields, row, [false], false);
       yield row;
     }
@@ -1748,6 +1812,7 @@ export function* iterDecode(text: string, maxDepth: number = 64): Generator<unkn
     if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32) skipWs(c);
     const key = c.peek() === '"' ? parseQuoted(c) : parseValueToken(c, false); // like Java readRaw: ':' is text
     const row: Record<string, unknown> = {};
+    c.expansion = 0;
     parseFields(c, fields, row, [true], false);
     yield [key, row];
   }
@@ -1759,23 +1824,41 @@ export function* iterDecode(text: string, maxDepth: number = 64): Generator<unkn
  * a network response. Call feed() with each piece: it returns the rows completed so far. Call end() once
  * at the end. Rows are read with the same rules as decode(), so decode(wholeText) gives the same rows.
  */
+/** Further limits of a stream reader. */
+export interface StreamReaderOptions {
+  /** Characters one row may copy from constants, dictionaries, prefixes, suffixes and '^' (spec 2.3.2 rule 8.2). */
+  maxExpansion?: number;
+}
+
+/**
+ * Reads a JDogo table row by row from text chunks, holding one row at a time. By default it reads any number of
+ * rows and holds each list in a row to 100,000 items; maxCollection bounds both the rows and the items of one list.
+ */
 export class DocStreamReader {
   private buffer = "";
   private fields: Field[] | null = null;
   private count = 0;
+  private maxRows: number;
+  private maxExpansion: number;
 
-  constructor(private maxDepth: number = 64, private maxCollection: number = 100_000) {}
+  private maxCollection: number;
+
+  constructor(private maxDepth: number = 64, maxCollection?: number, options: StreamReaderOptions = {}) {
+    this.maxRows = maxCollection ?? Infinity; // no bound unless given: memory stays flat however long the stream is
+    this.maxCollection = maxCollection ?? 100_000;
+    this.maxExpansion = options.maxExpansion ?? DEFAULT_MAX_EXPANSION;
+  }
 
   feed(chunk: string): Record<string, unknown>[] {
-    this.buffer += chunk;
+    const text = this.buffer + chunk;
     const rows: Record<string, unknown>[] = [];
-    let nl: number;
-    while ((nl = this.buffer.indexOf("\n")) !== -1) {
-      const line = this.buffer.slice(0, nl);
-      this.buffer = this.buffer.slice(nl + 1);
-      const row = this.line(line);
+    let from = 0, nl: number;
+    while ((nl = text.indexOf("\n", from)) !== -1) {
+      const row = this.line(text.slice(from, nl));
       if (row) rows.push(row);
+      from = nl + 1;
     }
+    this.buffer = text.slice(from);
     return rows;
   }
 
@@ -1787,8 +1870,13 @@ export class DocStreamReader {
     return row ? [row] : [];
   }
 
-  static async *decodeStream(source: AsyncIterable<string>, maxDepth = 64, maxCollection = 100_000): AsyncGenerator<Record<string, unknown>> {
-    const reader = new DocStreamReader(maxDepth, maxCollection);
+  static async *decodeStream(
+    source: AsyncIterable<string>,
+    maxDepth = 64,
+    maxCollection?: number,
+    options: StreamReaderOptions = {}
+  ): AsyncGenerator<Record<string, unknown>> {
+    const reader = new DocStreamReader(maxDepth, maxCollection, options);
     for await (const chunk of source) yield* reader.feed(chunk);
     yield* reader.end();
   }
@@ -1807,12 +1895,12 @@ export class DocStreamReader {
       c.p = 1;
       const fields = parseSpecs(c);
       if (!c.eof()) throw c.err("unexpected text after the header");
-      for (const f of fields) { f.prev = undefined; f.prevVal = undefined; }
+      for (const f of fields) { f.prev = undefined; f.prevVal = undefined; f.prevSize = 0; }
       this.fields = fields;
       return null;
     }
-    if (++this.count > this.maxCollection) throw new LimitError("Maximum collection size exceeded");
-    const c = new Cursor(line, this.maxDepth, this.maxCollection);
+    if (++this.count > this.maxRows) throw new LimitError(`Maximum collection size exceeded: ${this.maxRows} rows`);
+    const c = new Cursor(line, this.maxDepth, this.maxCollection, this.maxExpansion); // the limit applies per row
     const row: Record<string, unknown> = {};
     parseFields(c, this.fields, row, [false], false);
     if (!c.eof()) throw c.err("unexpected trailing data in row");
