@@ -94,6 +94,30 @@ function sameValue(a: unknown, b: unknown): boolean {
   return true;
 }
 
+/** JSON.stringify, except that a BigInt is written as its exact integer (JSON.stringify throws on it). */
+function jsonOf(v: unknown): [string | undefined, boolean] {
+  try {
+    return [JSON.stringify(v), false];
+  } catch (e) {
+    if (!(e instanceof TypeError)) throw e; // after prepare(), a TypeError here means a BigInt
+  }
+  return [writeJson(v), true];
+}
+
+function writeJson(v: unknown): string {
+  if (typeof v === "bigint") return v.toString();
+  if (Array.isArray(v)) return "[" + v.map((x) => (x === undefined ? "null" : writeJson(x))).join(",") + "]";
+  if (v !== null && typeof v === "object") {
+    const parts: string[] = [];
+    for (const k of Object.keys(v)) {
+      const x = (v as Record<string, unknown>)[k];
+      if (x !== undefined) parts.push(JSON.stringify(k) + ":" + writeJson(x));
+    }
+    return "{" + parts.join(",") + "}";
+  }
+  return JSON.stringify(v);
+}
+
 const now = (): number => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 
 /**
@@ -146,8 +170,10 @@ export function optimize(data: unknown, options: OptimizeOptions = {}): Optimize
 
   data = prepare(data, 64); // the same values as encode(): EncodeError or LimitError for anything else
   let t0 = now();
-  const jsonText = JSON.stringify(data);
+  const [jsonText, hasBigInt] = jsonOf(data);
   if (jsonText === undefined) throw new Error("optimize: data must be a JSON value");
+  // JSON is valid JDogo: decode() reads integers beyond 2^53 back exactly, as BigInt; JSON.parse would round them.
+  const reference = hasBigInt ? docDecode(jsonText) : JSON.parse(jsonText);
   const jsonMs = now() - t0;
   const jsonTokens = count(jsonText);
 
@@ -166,7 +192,7 @@ export function optimize(data: unknown, options: OptimizeOptions = {}): Optimize
     } catch {
       back = undefined;
     }
-    if (back !== undefined && sameValue(back, JSON.parse(jsonText))) jdogoText = text;
+    if (back !== undefined && sameValue(back, reference)) jdogoText = text;
     else rejected.push({ format: name, reason: REJECT_NOT_LOSSLESS });
   } catch {
     rejected.push({ format: name, reason: REJECT_ENCODE_ERROR });

@@ -43,7 +43,7 @@ console.log("✓ API surface: root core, five subpaths, internals hidden, typed 
 // 3.0: encode() and optimize() take JSON data and refuse anything they would have to change.
 {
   class Point { constructor() { this.x = 1; } }
-  for (const v of [new Date(0), new Map(), new Set(), 10n, () => 1, Symbol("s"), new Uint8Array([1]), { toJSON() { return 1; } }, undefined]) {
+  for (const v of [new Date(0), new Map(), new Set(), () => 1, Symbol("s"), new Uint8Array([1]), { toJSON() { return 1; } }, undefined]) {
     assert.throws(() => root.encode(v), (e) => e instanceof root.EncodeError && e instanceof root.JDogoError, String(typeof v));
     assert.throws(() => root.optimize(v), (e) => e instanceof root.EncodeError, String(typeof v));
   }
@@ -52,5 +52,16 @@ console.log("✓ API surface: root core, five subpaths, internals hidden, typed 
   assert.deepStrictEqual(root.decode(root.encode([1, undefined])), [1, null]);
   assert.deepStrictEqual(root.decode(root.encode(new Point())), { x: 1 });
   assert.strictEqual(root.encode(NaN), "null");
+  // Integers beyond 2^53: decode() returns BigInt, and encode() and optimize() write them back exactly.
+  const big = [{ id: 123456789012345678901234567890n, n: 9007199254740993n }, { id: 10n, n: -(2n ** 200n) }];
+  const back = root.decode(root.encode(big));
+  assert.deepStrictEqual(back, [{ id: 123456789012345678901234567890n, n: 9007199254740993n }, { id: 10, n: -(2n ** 200n) }]);
+  assert.deepStrictEqual(root.decode(root.encode(back)), back);
+  for (const rows of [big, Array.from({ length: 30 }, (_, i) => ({ id: 2n ** 70n + BigInt(i), city: "Berlin" }))]) {
+    const res = root.optimize(rows);
+    assert.deepStrictEqual(res.receipt.rejected, []);
+    assert.deepStrictEqual(root.decode(res.text), root.decode(root.encode(rows)));
+  }
+  assert.strictEqual(root.optimize([{ a: 2n ** 64n }, { a: 1 }]).text.includes("18446744073709551616"), true);
   console.log("✓ encode takes JSON data; EncodeError for the rest");
 }
