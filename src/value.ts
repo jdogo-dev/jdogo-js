@@ -1,10 +1,11 @@
 /**
  * The values encode() and optimize() accept: the JSON data model, as JSON.stringify writes it.
  *
- * Plain objects and arrays, strings, numbers, booleans and null. NaN and the infinities are written null.
+ * Plain objects and arrays, strings, numbers, booleans and null, and BigInt for integers beyond 2^53, written as
+ * exact integers (decode() returns them as BigInt, so encode(decode(text)) always works). NaN and the infinities are written null.
  * undefined is left out of objects and written null in arrays, as JSON.stringify does. Class instances are
  * written by their own enumerable properties, as JSON.stringify does. Anything JSON has no faithful form for
- * (BigInt, functions, symbols, Date, Map, Set, RegExp, typed arrays, objects with toJSON) throws EncodeError,
+ * (functions, symbols, Date, Map, Set, RegExp, typed arrays, objects with toJSON) throws EncodeError,
  * naming the type and where it is, instead of being changed: JDogo promises the value back exactly.
  */
 import { EncodeError, LimitError } from "./errors";
@@ -37,10 +38,10 @@ export function prepare(obj: unknown, maxDepth: number): unknown {
   while (stack.length) {
     const [v, d, link] = stack.pop()!;
     const t = typeof v;
-    if (v === null || t === "string" || t === "number" || t === "boolean") continue;
+    if (v === null || t === "string" || t === "number" || t === "boolean" || t === "bigint") continue;
     if (v === undefined) { hasUndefined = true; continue; }
     if (t !== "object") {
-      throw new EncodeError(`${t} at ${where(link)} has no JSON form; convert it first (for example a BigInt to a string)`);
+      throw new EncodeError(`${t} at ${where(link)} has no JSON form; convert it first (for example a function to the value it returns)`);
     }
     if (refused(v as object)) {
       throw new EncodeError(`${typeName(v)} at ${where(link)} has no JSON form; convert it first (for example a Date to an ISO string, a Map or Set to an array)`);
@@ -50,13 +51,13 @@ export function prepare(obj: unknown, maxDepth: number): unknown {
       for (let i = 0; i < v.length; i++) {
         const c = v[i];
         if (c === undefined) hasUndefined = true;
-        else if (c !== null && typeof c !== "string" && typeof c !== "number" && typeof c !== "boolean") stack.push([c, d + 1, [link, i]]);
+        else if (c !== null && typeof c !== "string" && typeof c !== "number" && typeof c !== "boolean" && typeof c !== "bigint") stack.push([c, d + 1, [link, i]]);
       }
     } else {
       for (const k of Object.keys(v as object)) {
         const c = (v as Record<string, unknown>)[k];
         if (c === undefined) hasUndefined = true;
-        else if (c !== null && typeof c !== "string" && typeof c !== "number" && typeof c !== "boolean") stack.push([c, d + 1, [link, k]]);
+        else if (c !== null && typeof c !== "string" && typeof c !== "number" && typeof c !== "boolean" && typeof c !== "bigint") stack.push([c, d + 1, [link, k]]);
       }
     }
   }
