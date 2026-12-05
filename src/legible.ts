@@ -713,7 +713,11 @@ const isHybridScalar = (v: unknown) => v === null || v === undefined || ["string
 function writeHybridScalar(v: unknown): string {
   if (v === null || v === undefined) return "~";
   if (typeof v === "boolean") return v ? "true" : "false";
-  if (typeof v === "number") return numToken(v);
+  if (typeof v === "number") {
+    // Readable output keeps the leading zero (spec 2.1 rule 5.6); the record-line reader takes ".5" as text.
+    const t = numToken(v);
+    return t.startsWith(".") ? "0" + t : t.startsWith("-.") ? "-0" + t.slice(1) : t;
+  }
   const s = v as string;
   let bare = s !== "" && s !== "~" && s !== "true" && s !== "false" && !NUMBER_TOKEN.test(s) && s[0] !== "{" && s[0] !== "[";
   for (let i = 0; bare && i < s.length; i++) {

@@ -54,3 +54,12 @@ for (const vec of vectors) {
 }
 assert.ok(compactSame >= 150);
 console.log(`legible.test.js: ${exact} vectors byte-identical to Java, ${byValue} checked by value; compact identical on ${compactSame}`);
+
+// Record lines keep the leading zero (spec 2.1 rule 5.6): ".5" there would read back as text.
+{
+  const { encodeReadable, parse: readBack } = require("../dist/index.js");
+  const rows = [{ A: 0.5 }, { A: 0.5 }];
+  require("assert").strictEqual(encodeReadable(rows), "@:A\n0.5\n0.5");
+  require("assert").deepStrictEqual(readBack(encodeReadable(rows)), rows);
+  console.log("Record lines keep the leading zero.");
+}
