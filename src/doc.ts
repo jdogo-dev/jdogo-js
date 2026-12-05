@@ -197,7 +197,9 @@ function needsQuoteRaw(s: string, inWrap: boolean, prefix: boolean): boolean {
 
 function needsQuoteValue(s: string, inWrap: boolean, top: boolean): boolean {
   if (s.length === 0 || edgeSpace(s)) return true;
-  if (top && s[0] === "@") return true;
+  // At the top level, text a reader would take for something else (spec 2.3 rule 7.3): a document header, a
+  // byte-order mark (every reader drops it) or the typed marker.
+  if (top && (s[0] === "@" || s[0] === "\ufeff" || s.startsWith("!JDOGO/"))) return true;
   for (let i = 0; i < s.length; i++) {
     if (unsafeChar(s[i], inWrap)) return true;
   }
@@ -1470,7 +1472,8 @@ function readHybridScalar(c: Cursor, denseCell: boolean): unknown {
   if (c.eof()) throw c.err("missing value");
   const ch = c.peek();
   if (ch === '"') return parseQuoted(c);
-  if (!denseCell && (ch === "{" || ch === "[")) return parseValue(c, false);
+  // Ends at the bracket: the space after it separates the next field (spec 2.3 rule 7.1).
+  if (!denseCell && (ch === "{" || ch === "[")) return parseValueRaw(c, false);
   const start = c.p;
   while (!c.eof()) {
     const x = c.peek();
