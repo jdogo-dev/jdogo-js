@@ -181,7 +181,7 @@ function needsQuoteRaw(s: string, inWrap: boolean, prefix: boolean): boolean {
 
 function needsQuoteValue(s: string, inWrap: boolean, top: boolean): boolean {
   if (s.length === 0 || edgeSpace(s)) return true;
-  if (top && s[0] === "@") return true;
+  if (top && (s[0] === "@" || s[0] === "\ufeff" || s.startsWith("!JDOGO/"))) return true; // spec 2.3 rule 7.3
   for (const ch of s) if (unsafeChar(ch, inWrap)) return true;
   if (s === "~" || s === "^" || s === "true" || s === "null" || s === "false") return true;
   return looksNumeric(s);
@@ -606,7 +606,10 @@ function writeLeaf(f: Field, v: unknown, inWrap: boolean): string {
     const start = f.prefix ? f.prefix.length : 0;
     const end = f.suffix ? s.length - f.suffix.length : s.length;
     if (start > end || start > s.length || end < 0) return writeRawString(s, inWrap);
-    return writeRawString(s.slice(start, end), inWrap);
+    const mid = s.slice(start, end);
+    // A bare leading '~' or '^' reads as null or ditto (spec 2.3 rule 7.2).
+    if (mid[0] === "~" || mid[0] === "^") return quote(mid);
+    return writeRawString(mid, inWrap);
   }
   return writeInline(v, inWrap, false);
 }
@@ -713,7 +716,11 @@ const isHybridScalar = (v: unknown) => v === null || v === undefined || ["string
 function writeHybridScalar(v: unknown): string {
   if (v === null || v === undefined) return "~";
   if (typeof v === "boolean") return v ? "true" : "false";
-  if (typeof v === "number") return numToken(v);
+  if (typeof v === "number") {
+    // Record lines keep a fraction's leading zero (spec 2.3 rule 7.4): every record reader takes 0.5 as a number.
+    const t = numToken(v);
+    return t.startsWith(".") ? "0" + t : t.startsWith("-.") ? "-0" + t.slice(1) : t;
+  }
   const s = v as string;
   let bare = s !== "" && s !== "~" && s !== "true" && s !== "false" && !NUMBER_TOKEN.test(s) && s[0] !== "{" && s[0] !== "[";
   for (let i = 0; bare && i < s.length; i++) {
