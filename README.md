@@ -7,13 +7,13 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 [![Docs](https://img.shields.io/badge/docs-jdogo.dev-orange.svg)](https://jdogo.dev/docs/)
 
-JDogo is a compact, lossless text format for structured data, built for language models. It writes your rows as a table, each key once, so a model reads about **half the tokens of JSON**, and `parse()` gives you back **exactly** the value you sent: same types, same numbers, same keys.
+JDogo is a compact, lossless text format for structured data, built for language models. It writes your rows as a table, each key once, so a model reads about **half the tokens of JSON**, and `decode()` gives you back **exactly** the value you sent: same types, same numbers, same keys.
 
 ```typescript
-import { stringify, parse } from "jdogo";
+import { encode, decode } from "jdogo";
 
-const text = stringify(rows);   // send this to the model
-parse(text);                    // every value back, exactly
+const text = encode(rows);   // send this to the model
+decode(text);                // every value back, exactly
 ```
 
 No runtime dependencies. Node 18 and newer, browsers and bundlers, type definitions included. **[Try it on your own data in the playground →](https://jdogo.dev/playground)**
@@ -52,15 +52,15 @@ npm install jdogo
 ## Quick start
 
 ```typescript
-import { stringify, parse } from "jdogo";
+import { encode, decode } from "jdogo";
 
 const orders = Array.from({ length: 6 }, (_, i) => ({
   id: 1001 + i, customer: `Customer ${i % 3}`, status: ["shipped", "pending"][i % 2], total: 20 + 5 * i,
 }));
 
-const text = stringify(orders);
+const text = encode(orders);
 console.log(text);
-parse(text); // deep-equals orders
+decode(text); // deep-equals orders
 ```
 
 ```text
@@ -73,7 +73,7 @@ parse(text); // deep-equals orders
 1,Customer 2,pending,45
 ```
 
-The header names each column once. `id+` stores the step between rows instead of every id. CommonJS works too: `const { stringify, parse } = require("jdogo")`.
+The header names each column once. `id+` stores the step between rows instead of every id. CommonJS works too: `const { encode, decode } = require("jdogo")`.
 
 ### Send whichever format is cheaper
 
@@ -104,17 +104,33 @@ res.check;      // "passed": a second, independent evaluator agrees
 
 `callModel` is any async function that takes a prompt and returns the model's text: OpenAI, Anthropic, the Vercel AI SDK, a local model.
 
-## What's included
+## The API
 
-| Area | API |
+The stable core is five calls, the same in every JDogo SDK:
+
+| Call | Does |
 |---|---|
-| Encode and decode | `stringify`, `parse` |
-| Prompts | `optimize`, `onReceipt` (log or export every receipt), `formatQueryPrompt`, `instructionFor` |
-| Grounded answers | `ask` |
-| Agents | `createJDogoTool`, `providers` (OpenAI and Anthropic tool calls) |
-| Web | `jdogoExpressMiddleware`, `jdogoResponse` for Next.js route handlers (`Accept: application/jdogo`) |
-| Streaming | `DocStreamReader`, `DocStreamWriter`, `createJDogoStreamTransformer` (Vercel AI SDK) |
-| Context sync (experimental) | `context`: versioned snapshots, deltas, HMAC-signed envelopes |
+| `encode(data, { mode })` | Data to JDogo text. `mode: "readable"` keeps full keys and values for logs; `"typed"` adds a marker line. |
+| `decode(text)` | JDogo text, or any JSON, back to data. Invalid text throws `DecodeError`. |
+| `optimize(data)` | The cheaper of JDogo and JSON for a prompt, with a `Receipt`. |
+| `ask(question, rows, llm)` | An answer computed over your rows, with the expression, the rows used and an independent check. |
+| `onReceipt(listener)` | Log or export every `optimize()` receipt. |
+
+Plus `VERSION`, `MAX_DEPTH`, the types `OptimizeResult`, `Receipt`, `AskResult`, `AskOptions`, `EncodeOptions`, and the errors `JDogoError`, `DecodeError` and `LimitError` (all subclasses of `Error`).
+
+Everything else is in a subpath that states how stable it is:
+
+| Import from | Contents | Stability |
+|---|---|---|
+| `jdogo/stream` | `StreamReader`, `StreamWriter`, `iterDecode` for large tables | Stable |
+| `jdogo/integrations` | `createJDogoStreamTransformer` (Vercel AI SDK), `createJDogoTool`, `compressDocuments`, `expressMiddleware`, `httpResponse` | Stable |
+| `jdogo/compute` | The parts behind `ask()`: prompts, `runCompute`, `verifyResult`, `schemaCard` | Beta |
+| `jdogo/prompt` | `instructionFor`, `formatPrompt`, `estimateTokens`, tool-output and context wrappers | Beta |
+| `jdogo/experimental` | `context` (snapshots, deltas, signed envelopes), `providers` (OpenAI and Anthropic tool calls) | Experimental |
+
+Stable: no breaking change before the next major version. Beta: may change in a minor release, always listed in the changelog. Experimental: may change or go in any release. Anything not listed here is internal and is not reachable through the package's `exports`.
+
+Upgrading from 2.x: see the [changelog](CHANGELOG.md#300---unreleased) for every renamed or moved name.
 
 ### Command line
 
@@ -127,7 +143,7 @@ npx jdogo --help                 # also: schemacard, eval, diff, gbnf
 
 ## One format, three languages
 
-This package implements **JDogo spec 2.2**. It writes the same bytes as the Java and Python implementations, which is checked on every change by shared conformance fixtures and cross-language fuzzing.
+This package implements **JDogo spec 2.3.1**. It writes the same bytes as the Java and Python implementations, which is checked on every change by shared conformance fixtures and cross-language fuzzing.
 
 | Language | Package |
 |---|---|

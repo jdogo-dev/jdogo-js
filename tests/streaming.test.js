@@ -1,54 +1,54 @@
 const assert = require("assert");
-const { StreamingJDogoDecoder } = require("../dist/index.js");
+const { StreamReader, StreamWriter, iterDecode } = require("../dist/api/stream");
+const { docEncode } = require("./_internal");
 
-console.log("=== Testing StreamingJDogoDecoder ===");
+console.log("=== Testing jdogo/stream ===");
 
-// 1. Chunked streaming test
+// 1. Chunked streaming: rows come out as soon as each line is complete
 {
-  const decoder = new StreamingJDogoDecoder();
+  const reader = new StreamReader();
   const chunks = [
-    "@id,name,score,active\n1|Alice",
-    "|98.5|true\n2|Bob|85.0",
-    "|false\n3|Charlie|92.2|true\n"
+    "@id,name,score,active\n1,Alice",
+    ",98.5,true\n2,Bob,85.5",
+    ",false\n3,Charlie,92.2,true\n"
   ];
 
   const results = [];
   for (const chunk of chunks) {
-    const rows = decoder.feed(chunk);
-    results.push(...rows);
+    results.push(...reader.feed(chunk));
   }
-  results.push(...decoder.end());
+  results.push(...reader.end());
 
   assert.strictEqual(results.length, 3);
   assert.deepStrictEqual(results[0], { id: 1, name: "Alice", score: 98.5, active: true });
-  assert.deepStrictEqual(results[1], { id: 2, name: "Bob", score: 85.0, active: false });
+  assert.deepStrictEqual(results[1], { id: 2, name: "Bob", score: 85.5, active: false });
   assert.deepStrictEqual(results[2], { id: 3, name: "Charlie", score: 92.2, active: true });
+  assert.strictEqual(typeof StreamWriter, "function");
+  assert.strictEqual(typeof iterDecode, "function");
   console.log("✓ Feed chunk-by-chunk passed");
 }
 
-// 2. AsyncGenerator decodeStream test
+// 2. Async decodeStream over the text encode() writes, split at awkward places
 (async () => {
+  const rows = [{ sku: "A100", price: 150, tags: ["tech", "sale"] }, { sku: "B200", price: 49.99, tags: [] }];
+  const text = docEncode(rows);
   async function* mockStream() {
-    yield "@sku,price,tags\n";
-    yield "A100|150|[tech,sale]\n";
-    yield "B200|49.99|[]\n";
+    for (let i = 0; i < text.length; i += 5) yield text.slice(i, i + 5);
   }
 
   const items = [];
-  for await (const row of StreamingJDogoDecoder.decodeStream(mockStream())) {
+  for await (const row of StreamReader.decodeStream(mockStream())) {
     items.push(row);
   }
 
-  assert.strictEqual(items.length, 2);
-  assert.deepStrictEqual(items[0], { sku: "A100", price: 150, tags: ["tech", "sale"] });
-  assert.deepStrictEqual(items[1], { sku: "B200", price: 49.99, tags: [] });
+  assert.deepStrictEqual(items, rows);
   console.log("✓ AsyncGenerator decodeStream passed");
   console.log("ALL STREAMING TESTS PASSED!");
 })();
 
 // Document-format stream writer and reader (DocStreamWriter / DocStreamReader).
 {
-  const { DocStreamReader, DocStreamWriter, docDecode } = require("../dist/index.js");
+  const { DocStreamReader, DocStreamWriter, docDecode } = require("./_internal");
   const assert = require("assert");
   const rows = [
     { "a,b": "007", n: "", t: true, x: "a\nb", k: 1.5 },

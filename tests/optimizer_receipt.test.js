@@ -1,7 +1,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const { optimize, parse } = require("../dist/index");
+const { optimize, decode } = require("./_internal");
 
 console.log("Running TypeScript optimizer receipt tests...");
 
@@ -17,7 +17,7 @@ assert.deepStrictEqual(res.receipt.candidates.map((c) => c.format), ["jdogo", "j
 const [jd, js] = res.receipt.candidates.map((c) => c.tokens);
 assert.strictEqual(res.receipt.savedTokens, js - jd - res.receipt.instructionTokens);
 assert.strictEqual(res.receipt.fallback, null);
-assert.deepStrictEqual(parse(res.text), rows);
+assert.deepStrictEqual(decode(res.text), rows);
 
 // The instruction can cost more than JDogo saves
 const small = optimize([{ a: 1, b: 2 }, { a: 3, b: 4 }, { a: 5, b: 6 }]);
@@ -27,7 +27,7 @@ assert.strictEqual(small.receipt.reason, "instruction costs more than it saves")
 // Uneven rows never lose columns, and no hand-written TOON is offered
 const uneven = Array(4).fill([{ a: 1 }, { b: 2, c: 3 }, { a: 4, d: [1] }]).flat();
 const u = optimize(uneven);
-assert.deepStrictEqual(parse(u.text), uneven);
+assert.deepStrictEqual(decode(u.text), uneven);
 assert.ok(!u.receipt.candidates.some((c) => c.format === "toon"));
 
 // A real tokenizer can be passed in
@@ -43,7 +43,7 @@ assert.throws(() => optimize(rows, { mode: "v1" }), /unknown mode/);
 const vectors = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../spec/fixtures/optimizer_receipt_vectors.json"), "utf8"));
 for (const tc of vectors.cases) {
   const r = optimize(tc.data);
-  assert.deepStrictEqual(parse(r.text), tc.data, `${tc.name}: text does not decode back to the data`);
+  assert.deepStrictEqual(decode(r.text), tc.data, `${tc.name}: text does not decode back to the data`);
   if (!tc.near_line) {
     assert.strictEqual(r.receipt.chosen, tc.expected_chosen, `${tc.name}: chosen`);
     assert.strictEqual(r.receipt.reason, tc.expected_reason, `${tc.name}: reason`);

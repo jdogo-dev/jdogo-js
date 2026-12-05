@@ -1,5 +1,5 @@
 const assert = require("assert");
-const { ask, formatRoutingPrompt } = require("../dist");
+const { ask, formatRoutingPrompt } = require("./_internal");
 
 console.log("=== Testing JDogo ask(question, data, llm) Pipeline (TypeScript / JS) ===");
 

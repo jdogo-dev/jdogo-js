@@ -2,16 +2,9 @@
  * AI Prompt and Token Optimizer for JDogo TypeScript SDK.
  */
 
-import { compactEncode } from "./compact";
 import { typedEncode, typedDecode } from "./typed";
 import { encode as docEncode, decode as docDecode } from "./doc";
 import { encodeLegibleKeys, instructionFor } from "./legible";
-
-/** Describes the old 1.x pipe format. 2.x text is described by instructionFor(text); the helpers below use it unless mode is "v1". */
-export const JDOGO_LLM_INSTRUCTION =
-  "You are processing data formatted using JDogo (an ultra-compact tabular data format). " +
-  "Lines starting with '@' denote field column headers separated by commas. " +
-  "Subsequent rows contain values separated by '|'. Null values are represented by '~' or 'null'.";
 
 const PIECES = / ?[A-Za-z]+|\d+|[^\sA-Za-z\d]+|\s+/g;
 
@@ -35,77 +28,13 @@ export function estimateTokens(text: string): number {
   return n;
 }
 
-export interface SavingsReport {
-  jsonBytes: number;
-  jdogoBytes: number;
-  jsonTokens: number;
-  jdogoTokens: number;
-  byteReductionPct: number;
-  tokenReductionPct: number;
-  measurementMethod: "ESTIMATED_HEURISTIC";
-  jdogoPayload: string;
-}
-
-type HelperMode = "compact" | "typed" | "v1";
-
-/** The 2.x document for "compact", typed text for "typed", the old pipe format only for "v1". */
-function encodeFor(data: unknown, mode: HelperMode): string {
-  if (mode === "typed") return typedEncode(data);
-  if (mode === "v1") return compactEncode(data);
-  if (mode !== "compact") throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, typed or v1`);
-  return docEncode(data);
-}
-
-export function calculateSavings(jsonData: unknown, mode: HelperMode = "compact"): SavingsReport {
-  const jsonStr = typeof jsonData === "string" ? jsonData : JSON.stringify(jsonData);
-  const obj = typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
-
-  const jdogoStr = encodeFor(obj, mode);
-
-  const encoder = new TextEncoder();
-  const jsonBytes = encoder.encode(jsonStr).length;
-  const jdogoBytes = encoder.encode(jdogoStr).length;
-
-  const jsonTokens = estimateTokens(jsonStr);
-  const jdogoTokens = estimateTokens(jdogoStr);
-
-  const byteReductionPct = Number((((jsonBytes - jdogoBytes) / Math.max(1, jsonBytes)) * 100).toFixed(2));
-  const tokenReductionPct = Number((((jsonTokens - jdogoTokens) / Math.max(1, jsonTokens)) * 100).toFixed(2));
-
-  return {
-    jsonBytes,
-    jdogoBytes,
-    jsonTokens,
-    jdogoTokens,
-    byteReductionPct,
-    tokenReductionPct,
-    measurementMethod: "ESTIMATED_HEURISTIC",
-    jdogoPayload: jdogoStr
-  };
-}
-
-export function optimizePrompt(
-  prompt: string,
-  data: unknown,
-  placeholder: string = "{{data}}",
-  includeInstruction: boolean = true,
-  mode: HelperMode = "compact"
-): string {
-  const jdogoStr = encodeFor(data, mode);
-  let formatted = prompt.replace(placeholder, jdogoStr);
-  const instr = mode === "v1" ? JDOGO_LLM_INSTRUCTION : instructionFor(jdogoStr);
-  if (includeInstruction && instr && !formatted.includes(instr)) {
-    formatted = `${instr}\n\n${formatted}`;
-  }
-  return formatted;
-}
-
 export interface CandidateFormat {
   format: string;
   tokens: number;
 }
 
-export interface OptimizationReceipt {
+/** What optimize() reports. The same fields, names and reasons in every JDogo SDK (spec fixtures/optimizer_receipt_vectors.json). */
+export interface Receipt {
   chosen: string;
   reason: string;
   tokenizer: string;
@@ -117,9 +46,9 @@ export interface OptimizationReceipt {
   encodeMs: number;
 }
 
-export interface OptimizationResult {
+export interface OptimizeResult {
   text: string;
-  receipt: OptimizationReceipt;
+  receipt: Receipt;
 }
 
 export interface OptimizeOptions {
@@ -160,7 +89,7 @@ const now = (): number => (typeof performance !== "undefined" && performance.now
  */
 declare const console: { warn: (...args: unknown[]) => void };
 
-const receiptListeners: Array<(receipt: OptimizationReceipt) => void> = [];
+const receiptListeners: Array<(receipt: Receipt) => void> = [];
 
 /**
  * Call `listener(receipt)` after every `optimize()`, for logging and metrics.
@@ -169,7 +98,7 @@ const receiptListeners: Array<(receipt: OptimizationReceipt) => void> = [];
  *
  *     const stop = onReceipt((r) => metrics.add(r.savedTokens, { chosen: r.chosen }));
  */
-export function onReceipt(listener: (receipt: OptimizationReceipt) => void): () => void {
+export function onReceipt(listener: (receipt: Receipt) => void): () => void {
   if (typeof listener !== "function") throw new TypeError("onReceipt needs a function");
   receiptListeners.push(listener);
   return () => {
@@ -178,7 +107,7 @@ export function onReceipt(listener: (receipt: OptimizationReceipt) => void): () 
   };
 }
 
-function notifyReceipt(receipt: OptimizationReceipt): void {
+function notifyReceipt(receipt: Receipt): void {
   for (const listener of receiptListeners.slice()) {
     try {
       listener(JSON.parse(JSON.stringify(receipt)));
@@ -189,7 +118,7 @@ function notifyReceipt(receipt: OptimizationReceipt): void {
   }
 }
 
-export function optimize(data: unknown, options: OptimizeOptions = {}): OptimizationResult {
+export function optimize(data: unknown, options: OptimizeOptions = {}): OptimizeResult {
   const mode = options.mode ?? "compact";
   if (mode !== "compact" && mode !== "readable" && mode !== "typed") {
     throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, readable or typed`);
@@ -240,7 +169,7 @@ export function optimize(data: unknown, options: OptimizeOptions = {}): Optimiza
   }
 
   const saved = chosen === "json" ? 0 : jsonTokens - jdogoTokens - instructionTokens;
-  const result: OptimizationResult = {
+  const result: OptimizeResult = {
     text: chosen === "json" ? jsonText : (jdogoText as string),
     receipt: {
       chosen,

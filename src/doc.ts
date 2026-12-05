@@ -1,3 +1,5 @@
+
+import { DecodeError, LimitError } from "./errors";
 import { scalarText } from "./legible";
 /**
  * JDogo 2.0 Document Codec for TypeScript / JavaScript.
@@ -930,11 +932,11 @@ class Cursor {
     this.p++;
   }
   err(msg: string): Error {
-    return new Error(`Invalid JDogo document at offset ${this.p}: ${msg}`);
+    return new DecodeError(`Invalid JDogo document at offset ${this.p}: ${msg}`);
   }
   enter(): void {
     if (++this.depth > this.maxDepth) {
-      throw new Error(`Maximum deserialization depth exceeded: ${this.depth} > ${this.maxDepth}`);
+      throw new LimitError(`Maximum deserialization depth exceeded: ${this.depth} > ${this.maxDepth}`);
     }
   }
   leave(): void {
@@ -1090,7 +1092,7 @@ function parseValueRaw(c: Cursor, inWrap: boolean): unknown {
     const list: unknown[] = [];
     if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32) skipWs(c, true);
     while (!c.eof() && c.peek() !== "]") {
-      if (list.length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
+      if (list.length >= c.maxCollection) throw new LimitError("Maximum collection size exceeded");
       const v = parseValueRaw(c, inWrap); // whitespace before it is already skipped
       if (v === ABSENT) throw c.err("empty array element"); // as Java: never invent a null
       list.push(v);
@@ -1347,7 +1349,7 @@ function parseFields(
           c.p++;
         } else {
           while (true) {
-            if (list.length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
+            if (list.length >= c.maxCollection) throw new LimitError("Maximum collection size exceeded");
             if (f.wrapped) {
               if (!c.eof() && c.peek() === "~") {
                 c.p++;
@@ -1508,7 +1510,7 @@ function decodeHybrid(c: Cursor): Array<Record<string, unknown>> {
   const rows: Array<Record<string, unknown>> = [];
   while (!c.eof()) {
     c.expect("\n");
-    if (rows.length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
+    if (rows.length >= c.maxCollection) throw new LimitError("Maximum collection size exceeded");
     const row: Record<string, unknown> = {};
     dense.forEach((name, i) => {
       if (i > 0) c.expect(",");
@@ -1538,7 +1540,7 @@ export function decode(text: string, maxDepth: number = 64, maxCollection: numbe
   try {
     return decodeDocument(text, maxDepth, maxCollection);
   } catch (e) {
-    if (e instanceof RangeError) throw new Error("Invalid JDogo document: nesting is too deep for this JavaScript stack");
+    if (e instanceof RangeError) throw new DecodeError("Invalid JDogo document: nesting is too deep for this JavaScript stack");
     throw e;
   }
 }
@@ -1565,7 +1567,7 @@ function decodeDocument(text: string, maxDepth: number, maxCollection: number): 
     const rows: unknown[][] = [];
     while (!c.eof()) {
       c.expect("\n");
-      if (rows.length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
+      if (rows.length >= c.maxCollection) throw new LimitError("Maximum collection size exceeded");
       const row: unknown[] = [];
       while (true) {
         const v = parseValue(c, false);
@@ -1598,7 +1600,7 @@ function decodeDocument(text: string, maxDepth: number, maxCollection: number): 
     const rows: unknown[] = [];
     while (!c.eof()) {
       c.expect("\n");
-      if (rows.length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
+      if (rows.length >= c.maxCollection) throw new LimitError("Maximum collection size exceeded");
       const row: Record<string, unknown> = {};
       parseFields(c, fields, row, [false], false);
       rows.push(row);
@@ -1621,7 +1623,7 @@ function decodeDocument(text: string, maxDepth: number, maxCollection: number): 
   const map: Record<string, unknown> = {};
   while (!c.eof()) {
     c.expect("\n");
-    if (Object.keys(map).length >= c.maxCollection) throw new Error("Maximum collection size exceeded");
+    if (Object.keys(map).length >= c.maxCollection) throw new LimitError("Maximum collection size exceeded");
     if (c.p < c.s.length && c.s.charCodeAt(c.p) <= 32) skipWs(c);
     const key = c.peek() === '"' ? parseQuoted(c) : parseValueToken(c, false); // like Java readRaw: ':' is text
     const row: Record<string, unknown> = {};
@@ -1781,7 +1783,7 @@ export class DocStreamReader {
     const rest = this.buffer;
     this.buffer = "";
     const row = this.line(rest);
-    if (!row && !this.fields) throw new Error("Invalid JDogo document: no '@' table header");
+    if (!row && !this.fields) throw new DecodeError("Invalid JDogo document: no '@' table header");
     return row ? [row] : [];
   }
 
@@ -1797,9 +1799,9 @@ export class DocStreamReader {
     if (!this.fields && line.charCodeAt(0) === 0xfeff) line = line.slice(1); // byte-order mark before the header
     if (!line || (!this.fields && /^[ \t]*$/.test(line))) return null; // encoders never write a blank row, so this is padding
     if (!this.fields) {
-      if (line[0] !== "@") throw new Error(`Invalid JDogo header: ${line.slice(0, 80)}`);
+      if (line[0] !== "@") throw new DecodeError(`Invalid JDogo header: ${line.slice(0, 80)}`);
       if (/^@(=|\{\}|\[\]|:)/.test(line)) {
-        throw new Error("DocStreamReader reads tables ('@' headers) only; use decode() for this document");
+        throw new DecodeError("DocStreamReader reads tables ('@' headers) only; use decode() for this document");
       }
       const c = new Cursor(line, this.maxDepth, this.maxCollection);
       c.p = 1;
@@ -1809,7 +1811,7 @@ export class DocStreamReader {
       this.fields = fields;
       return null;
     }
-    if (++this.count > this.maxCollection) throw new Error("Maximum collection size exceeded");
+    if (++this.count > this.maxCollection) throw new LimitError("Maximum collection size exceeded");
     const c = new Cursor(line, this.maxDepth, this.maxCollection);
     const row: Record<string, unknown> = {};
     parseFields(c, this.fields, row, [false], false);

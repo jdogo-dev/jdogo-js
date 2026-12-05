@@ -2,7 +2,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const { context: cx, docDecode } = require("../dist/index.js");
+const { context: cx, docDecode } = require("./_internal");
 
 const V = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "context_vectors.json"), "utf8"));
 const KEY = V.hmacKeyUtf8;

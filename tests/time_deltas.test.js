@@ -1,10 +1,10 @@
 // Spec 2.2 '+t' / '+t3': canonical UTC timestamps stored as differences, opt-in with { timeDeltas: true }.
 const assert = require("assert");
-const jdogo = require("../dist/index");
+const jdogo = require("./_internal");
 const { parseTimestamp, formatTimestamp } = jdogo.doc;
 
-const enc = (v) => jdogo.stringify(v, "compact", { timeDeltas: true });
-const dec = (s) => jdogo.parse(s, "doc");
+const enc = (v) => jdogo.encode(v, { timeDeltas: true });
+const dec = (s) => jdogo.docDecode(s);
 
 // Date.toISOString is the oracle: it is exact for years 0001-9999 (it pads to four digits there).
 const iso = (ms, millis) => {
@@ -17,7 +17,7 @@ console.log("=== Time deltas (spec 2.2) ===");
 // Default output is unchanged.
 {
   const rows = [0, 1, 2, 3, 4].map((i) => ({ id: i, ts: `2026-11-01T08:0${i}:00Z` }));
-  assert.ok(!jdogo.stringify(rows).includes("+t"));
+  assert.ok(!jdogo.encode(rows).includes("+t"));
 }
 
 // The exact documents, as in the spec.

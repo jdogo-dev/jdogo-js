@@ -14,7 +14,7 @@ const {
   formatJDogoBody,
   parseJDogoBody,
   jdogoResponse
-} = require("../dist/index");
+} = require("./_internal");
 
 console.log("Running TypeScript AI & Middleware & CLI tests...");
 
@@ -132,7 +132,7 @@ console.log("✓ All grounding_vectors.json conformance vectors passed byte-for-
 const toolOut = wrapToolOutput([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }]);
 assert(toolOut.includes("@id,name"), "Tool output must include header");
 assert(toolOut.includes("1,Alpha"), "Tool output must include row"); // default: the measured prompt layout
-assert(wrapToolOutput([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }], undefined, "v1").includes("1|Alpha"), "v1 keeps the pipe format");
+assert.throws(() => wrapToolOutput([{ id: 1, name: "Alpha" }], undefined, "v1"), /unknown mode/); // 3.0 writes no 1.x text
 
 const toolOutAuto = wrapToolOutput([{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }], undefined, "auto");
 assert(toolOutAuto.includes("@id,name"), "Auto output must include header");

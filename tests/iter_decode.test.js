@@ -1,5 +1,5 @@
 const assert = require("assert");
-const { docEncode, docDecode, iterDocDecode, isPlainTable, formatPrompt } = require("../dist/index");
+const { docEncode, docDecode, iterDocDecode, isPlainTable, formatPrompt } = require("./_internal");
 
 console.log("=== Testing TypeScript iterDocDecode & isPlainTable ===");
 

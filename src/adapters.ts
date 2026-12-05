@@ -4,13 +4,11 @@
  */
 
 import { encode as docEncode } from "./doc";
-import { compactEncode } from "./compact";
 import { typedEncode } from "./typed";
 import { generateSchemaCard, COMPUTE_ROUTING_INSTRUCTION } from "./compute";
-import { JDOGO_LLM_INSTRUCTION } from "./optimizer";
 import { encodeLegibleKeys, instructionFor } from "./legible";
 
-/** Describes the 2.x document for models that read it (JDOGO_LLM_INSTRUCTION describes the old pipe format). */
+/** Describes the document for models that read it. */
 export const DOC_INSTRUCTION =
   "Data is in JDogo: the first line, after '@', names the columns; each following line is one row with " +
   "comma-separated cells in that order. '~' is null. 'col=V' in the header means every row has value V.";
@@ -19,7 +17,7 @@ export interface JDogoToolOptions<TArgs = any, TResult = any> {
   name: string;
   description: string;
   parameters?: any;
-  mode?: "doc" | "compact" | "typed" | "schema_card" | "auto" | "v1";
+  mode?: "doc" | "compact" | "typed" | "schema_card" | "auto";
   includeInstruction?: boolean;
   execute: (args: TArgs) => Promise<TResult> | TResult;
 }
@@ -29,13 +27,6 @@ export interface JDogoTool<TArgs = any> {
   description: string;
   parameters?: any;
   execute: (args: TArgs) => Promise<string>;
-}
-
-/**
- * Serializes any row array into a hoisted JDogo Schema Card.
- */
-export function toSchemaCard(rows: Record<string, any>[]): string {
-  return generateSchemaCard(rows);
 }
 
 /**
@@ -69,11 +60,6 @@ export function createJDogoTool<TArgs = any, TResult = any>(
         } else {
           encoded = String(raw);
         }
-      } else if (mode === "v1") {
-        encoded = compactEncode(raw); // the old pipe format, only when asked for
-        if (includeInstruction) {
-          encoded = `${JDOGO_LLM_INSTRUCTION}\n${encoded}`;
-        }
       } else if (mode === "auto") {
         encoded = encodeLegibleKeys(raw);
         const instr = includeInstruction ? instructionFor(encoded) : "";
@@ -81,7 +67,7 @@ export function createJDogoTool<TArgs = any, TResult = any>(
       } else if (mode === "typed") {
         encoded = typedEncode(raw);
       } else {
-        // "doc" (default) and "compact": the lossless 2.x document
+        // "doc" (default) and "compact": the lossless document
         if (Array.isArray(raw) || typeof raw === "object") {
           encoded = docEncode(raw);
           if (includeInstruction) {
@@ -102,7 +88,7 @@ export function createJDogoTool<TArgs = any, TResult = any>(
  */
 export function compressDocuments(
   documents: Array<Record<string, any>>,
-  options: { mode?: "doc" | "compact" | "typed" | "schema_card" | "auto" | "v1"; includeInstruction?: boolean } = {}
+  options: { mode?: "doc" | "compact" | "typed" | "schema_card" | "auto"; includeInstruction?: boolean } = {}
 ): string {
   const mode = options.mode || "auto";
   const includeInstruction = options.includeInstruction ?? true;
@@ -136,11 +122,8 @@ export function compressDocuments(
     encoded = encodeLegibleKeys(extracted);
     const instr = includeInstruction ? instructionFor(encoded) : "";
     return instr ? `${instr}\n${encoded}` : encoded;
-  } else if (mode === "v1") {
-    encoded = compactEncode(extracted);
-    return includeInstruction ? `${JDOGO_LLM_INSTRUCTION}\n${encoded}` : encoded;
   } else {
-    encoded = docEncode(extracted); // "doc" and "compact": the lossless 2.x document
+    encoded = docEncode(extracted); // "doc" and "compact": the lossless document
   }
 
   if (includeInstruction) {

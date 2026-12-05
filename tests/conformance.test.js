@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const assert = require("assert");
-const jdogo = require("../dist/index");
+const jdogo = require("./_internal");
 
 console.log("=== Running Cross-Language Conformance Test (TypeScript / JS) ===");
 const specPath = path.join(__dirname, "..", "spec", "fixtures", "conformance_tests.json");
