@@ -1,44 +1,14 @@
 /**
- * JDogo Compact Format Encoder and Decoder for TypeScript / JavaScript.
+ * Reader for text written by JDogo 1.x (the '|'-separated format). Spec 2.1 rule 10.3: 1.x text must
+ * still read. Nothing in this package writes it any more.
  */
 
+import { LimitError } from "./errors";
 import { decode as docDecode } from "./doc";
 
 export const DEFAULT_MAX_DEPTH = 64;
 export const DEFAULT_MAX_COLLECTION_SIZE = 100_000;
 export const DEFAULT_MAX_PAYLOAD_BYTES = 50 * 1024 * 1024;
-
-export function escapeValue(val: unknown, depth: number = 1, maxDepth: number = DEFAULT_MAX_DEPTH): string {
-  if (depth > maxDepth) {
-    throw new Error(`Maximum recursion depth exceeded: ${depth} > ${maxDepth}`);
-  }
-  if (val === null || val === undefined) {
-    return "~";
-  }
-  if (typeof val === "boolean") {
-    return val ? "true" : "false";
-  }
-  if (typeof val === "number" || typeof val === "bigint") {
-    return val.toString();
-  }
-  if (Array.isArray(val)) {
-    if (val.length === 0) return "[]";
-    return "[" + val.map(x => escapeValue(x, depth + 1, maxDepth)).join(",") + "]";
-  }
-  if (typeof val === "object") {
-    const entries = Object.entries(val as Record<string, unknown>);
-    if (entries.length === 0) return "{}";
-    return "{" + entries.map(([k, v]) => `${k}=${escapeValue(v, depth + 1, maxDepth)}`).join(",") + "}";
-  }
-
-  const s = String(val);
-  if (s === "") return '""';
-  return s
-    .replace(/\\/g, "\\\\")
-    .replace(/\|/g, "\\|")
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r");
-}
 
 export function splitRespectingEscapes(s: string, delim: string): string[] {
   const parts: string[] = [];
@@ -77,7 +47,7 @@ export function splitRespectingEscapes(s: string, delim: string): string[] {
 
 export function unescapeValue(token: string, depth: number = 1, maxDepth: number = DEFAULT_MAX_DEPTH): unknown {
   if (depth > maxDepth) {
-    throw new Error(`Maximum recursion depth exceeded: ${depth} > ${maxDepth}`);
+    throw new LimitError(`Maximum recursion depth exceeded: ${depth} > ${maxDepth}`);
   }
   if (token === null || token === undefined || token === "" || token === "~" || token === "null") {
     return null;
@@ -140,63 +110,6 @@ export function unescapeValue(token: string, depth: number = 1, maxDepth: number
   return out.join("");
 }
 
-export function compactEncode(obj: unknown): string {
-  if (obj === null || obj === undefined) {
-    return "null";
-  }
-
-  if (Array.isArray(obj)) {
-    if (obj.length === 0) return "@empty[]";
-
-    const first = obj.find(x => x !== null && x !== undefined);
-    if (first === undefined) {
-      return `@nulls[${obj.length}]`;
-    }
-
-    if (typeof first !== "object" || Array.isArray(first)) {
-      // Scalar list
-      return "[" + obj.map(x => escapeValue(x)).join(",") + "]";
-    }
-
-    // Collect field keys
-    const fieldSet = new Set<string>();
-    const fields: string[] = [];
-    for (const item of obj) {
-      if (item && typeof item === "object" && !Array.isArray(item)) {
-        for (const k of Object.keys(item)) {
-          if (!fieldSet.has(k)) {
-            fieldSet.add(k);
-            fields.push(k);
-          }
-        }
-      }
-    }
-
-    const header = "@" + fields.join(",");
-    const rows: string[] = [header];
-    for (const item of obj) {
-      if (item === null || item === undefined) {
-        rows.push("null");
-      } else if (typeof item === "object" && !Array.isArray(item)) {
-        const rowVals = fields.map(f => escapeValue((item as Record<string, unknown>)[f]));
-        rows.push(rowVals.join("|"));
-      } else {
-        rows.push(escapeValue(item));
-      }
-    }
-    return rows.join("\n");
-  }
-
-  if (typeof obj === "object") {
-    const keys = Object.keys(obj as Record<string, unknown>);
-    const header = "@" + keys.join(",");
-    const row = keys.map(k => escapeValue((obj as Record<string, unknown>)[k])).join("|");
-    return header + "\n" + row;
-  }
-
-  return escapeValue(obj);
-}
-
 export function compactDecode(
   text: string,
   options?: { maxDepth?: number; maxCollectionSize?: number; maxPayloadBytes?: number }
@@ -207,7 +120,7 @@ export function compactDecode(
   const maxPayloadBytes = options?.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
 
   if (text.length * 2 > maxPayloadBytes) {
-    throw new Error(`Payload size exceeds maximum allowed bytes: ${maxPayloadBytes}`);
+    throw new LimitError(`Payload size exceeds maximum allowed bytes: ${maxPayloadBytes}`);
   }
 
   const s = text.trim();
@@ -216,7 +129,7 @@ export function compactDecode(
   if (s.startsWith("@nulls[") && s.endsWith("]")) {
     const count = parseInt(s.substring(7, s.length - 1), 10);
     if (count > maxCollectionSize) {
-      throw new Error(`Collection size exceeds maximum allowed items: ${maxCollectionSize}`);
+      throw new LimitError(`Collection size exceeds maximum allowed items: ${maxCollectionSize}`);
     }
     return isNaN(count) ? [] : new Array(count).fill(null);
   }
@@ -227,7 +140,7 @@ export function compactDecode(
       if (!inner) return [];
       const parts = splitRespectingEscapes(inner, ",");
       if (parts.length > maxCollectionSize) {
-        throw new Error(`Collection size exceeds maximum allowed items: ${maxCollectionSize}`);
+        throw new LimitError(`Collection size exceeds maximum allowed items: ${maxCollectionSize}`);
       }
       return parts.map(p => unescapeValue(p.trim(), 1, maxDepth));
     }
@@ -251,7 +164,7 @@ export function compactDecode(
   const fields = splitRespectingEscapes(headerLine.substring(1), ",").map(f => f.trim());
   const rows = lines.slice(1);
   if (rows.length > maxCollectionSize) {
-    throw new Error(`Collection size exceeds maximum allowed rows: ${maxCollectionSize}`);
+    throw new LimitError(`Collection size exceeds maximum allowed rows: ${maxCollectionSize}`);
   }
 
   const result: Record<string, unknown>[] = [];

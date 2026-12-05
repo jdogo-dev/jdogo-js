@@ -5,7 +5,8 @@
  * Compatible with Vercel AI SDK, LangChain.js, and OpenAI tool calling.
  */
 
-const jdogo = require("../dist/index");
+const jdogo = require("jdogo");
+const { instructionFor } = require("jdogo/prompt");
 
 function simulateFlightDatabase() {
   const origins = ["SFO", "JFK", "LHR", "HND", "CDG"];
@@ -38,30 +39,30 @@ const flights = simulateFlightDatabase();
 console.log(`Tool returned ${flights.length} flight records.`);
 
 // 2. Compact encoding
-const compactPayload = jdogo.stringify(flights, "compact");
+const compactPayload = jdogo.encode(flights);
 console.log("\n[Step 2] Compact JDogo Wire Representation:");
 console.log(compactPayload.split("\n").slice(0, 4).join("\n") + "\n...[truncated for display]");
 
-// 3. Savings calculation
-const savings = jdogo.calculateSavings(flights);
-console.log("\n[Step 3] Token & Payload Savings Report:");
-console.log(`  • Original JSON Tokens : ${savings.jsonTokens} tokens (${savings.jsonBytes} bytes)`);
-console.log(`  • JDogo Tokens         : ${savings.jdogoTokens} tokens (${savings.jdogoBytes} bytes)`);
-console.log(`  • Token Reduction      : ${savings.tokenReductionPct}%`);
-console.log(`  • Byte Reduction       : ${savings.byteReductionPct}%`);
+// 3. What optimize() would send, with its receipt
+const { text, receipt } = jdogo.optimize(flights);
+console.log("\n[Step 3] optimize() receipt:");
+for (const c of receipt.candidates) console.log(`  • ${c.format.padEnd(12)}: ${c.tokens} tokens`);
+console.log(`  • Chosen       : ${receipt.chosen} (${receipt.reason})`);
+console.log(`  • Tokens saved : ${receipt.savedTokens} (${receipt.savedPercent}%), instruction included`);
 
-// 4. Prompt injection
-console.log("\n[Step 4] Optimizing LLM Prompt Context:");
+// 4. Prompt
+console.log("\n[Step 4] The prompt:");
 const template = "User: 'Recommend the cheapest refundable flight.'\nFlight Data:\n{{data}}\nProvide your answer.";
-const optimizedPrompt = jdogo.optimizePrompt(template, flights);
-console.log(optimizedPrompt.substring(0, 320) + "\n...[truncated]...");
+let prompt = template.replace("{{data}}", text);
+if (receipt.chosen !== "json") prompt = `${instructionFor(text)}\n\n${prompt}`;
+console.log(prompt.substring(0, 320) + "\n...[truncated]...");
 
 // 5. Deserialization fidelity
-console.log("\n[Step 5] Restoring Data via parse():");
-const restored = jdogo.parse(compactPayload);
+console.log("\n[Step 5] Restoring Data via decode():");
+const restored = jdogo.decode(compactPayload);
 console.log(`  • Successfully restored ${restored.length} objects.`);
 console.log(`  • Flight #1: ${restored[0].flight_no} (${restored[0].airline}) - $${restored[0].price_usd}`);
 
 console.log("\n" + "=".repeat(70));
-console.log("✅ Demo completed successfully! Zero external dependencies.");
+console.log(`✅ Done. optimize() saved ${receipt.savedPercent}% of the prompt tokens for these rows.`);
 console.log("=".repeat(70));

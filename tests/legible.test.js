@@ -3,7 +3,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
-const { encodeLegibleKeys, encodeLegibleKeysDense, instructionFor, formatPrompt, docDecode } = require("../dist/index.js");
+const { encodeLegibleKeys, encodeLegibleKeysDense, instructionFor, formatPrompt, docDecode } = require("./_internal");
 
 const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "conformance_encode_vectors.json"), "utf8"));
 assert.ok(vectors.length >= 200);
@@ -49,7 +49,7 @@ assert.ok(p.endsWith("\n\nQuestion: Total?"));
 let compactSame = 0;
 for (const vec of vectors) {
   if (!vec.js_exact) continue;
-  assert.strictEqual(require("../dist/index").docEncode(vec.data), vec.compact, `${vec.id}: compact bytes`);
+  assert.strictEqual(require("./_internal").docEncode(vec.data), vec.compact, `${vec.id}: compact bytes`);
   compactSame++;
 }
 assert.ok(compactSame >= 150);

@@ -1,34 +1,29 @@
-import { StreamingJDogoDecoder } from './streaming';
+import { DocStreamReader } from './doc';
 
 declare const require: any;
 
-/**
- * Creates a TransformStream compatible with the Vercel AI SDK and Web Streams API.
- * Converts chunked incoming JDogo LLM text tokens into parsed structured JavaScript objects in real-time.
- */
-// Use global TransformStream if available (browsers, Bun, Deno, modern Node, Edge), fallback to stream/web for Node 16/18
+// Use global TransformStream if available (browsers, Bun, Deno, modern Node, Edge), fallback to stream/web
 const StreamImpl: typeof TransformStream = typeof TransformStream !== 'undefined'
   ? TransformStream
   : (typeof require === 'function' ? require('stream/web').TransformStream : undefined);
 
+/**
+ * A TransformStream for the Vercel AI SDK and the Web Streams API: feed it a model's streamed JDogo table
+ * (an '@' header, then one row per line) and it emits each row as an object as soon as the row is complete.
+ * Rows are read with the same rules as decode(), so decode(wholeText) gives the same rows.
+ */
 export function createJDogoStreamTransformer<T = Record<string, any>>(): TransformStream<string, T> {
   if (!StreamImpl) {
     throw new Error('TransformStream is not available in the current environment.');
   }
-  const decoder = new StreamingJDogoDecoder();
+  const reader = new DocStreamReader();
 
   return new StreamImpl<string, T>({
     transform(chunk, controller) {
-      const rows = decoder.feed(chunk);
-      for (const row of rows) {
-        controller.enqueue(row as T);
-      }
+      for (const row of reader.feed(chunk)) controller.enqueue(row as T);
     },
     flush(controller) {
-      const remaining = decoder.end();
-      for (const row of remaining) {
-        controller.enqueue(row as T);
-      }
+      for (const row of reader.end()) controller.enqueue(row as T);
     }
   });
 }
