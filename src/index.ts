@@ -20,7 +20,7 @@ import { readAuto } from "./read";
 import { JDogoError, DecodeError, LimitError } from "./errors";
 
 export { optimize, onReceipt } from "./optimizer";
-export type { OptimizeResult, OptimizeOptions, Receipt, CandidateFormat } from "./optimizer";
+export type { OptimizeResult, OptimizeOptions, Receipt, CandidateFormat, RejectedFormat } from "./optimizer";
 export { ask } from "./ai";
 export type { AskResult, AskOptions, AskLlmCallable, AskTokens, PromptMode } from "./ai";
 export { JDogoError, DecodeError, LimitError };

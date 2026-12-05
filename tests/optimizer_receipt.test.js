@@ -9,7 +9,7 @@ console.log("Running TypeScript optimizer receipt tests...");
 const rows = Array.from({ length: 20 }, (_, i) => ({ id: i, name: `item_${i}` }));
 const res = optimize(rows);
 assert.deepStrictEqual(Object.keys(res.receipt).sort(),
-  ["candidates", "chosen", "encodeMs", "fallback", "instructionTokens", "reason", "savedPercent", "savedTokens", "tokenizer"]);
+  ["candidates", "chosen", "encodeMs", "fallback", "instructionTokens", "reason", "rejected", "savedPercent", "savedTokens", "tokenizer"]);
 assert.strictEqual(res.receipt.chosen, "jdogo");
 assert.strictEqual(res.receipt.reason, "fewest tokens");
 assert.strictEqual(res.receipt.tokenizer, "estimated (within about 15%)");
@@ -56,3 +56,35 @@ for (const tc of vectors.cases) {
 }
 
 console.log("✓ All TypeScript optimizer receipt tests passed!");
+
+// 3.0: the receipt says which formats were not offered and why, and reports a token budget, as Java and Python do.
+{
+  const { optimize: opt } = require("./_internal");
+  const doc = require("../dist/doc");
+  const rows = Array.from({ length: 30 }, (_, i) => ({ id: i, city: "Berlin" }));
+  const plain = opt(rows).receipt;
+  assert.deepStrictEqual(plain.rejected, []);
+  assert.ok(!("budgetTokens" in plain) && !("overBudget" in plain));
+
+  const original = doc.encode;
+  doc.encode = () => { throw new Error("boom"); };
+  try {
+    const r = opt(rows);
+    assert.deepStrictEqual(r.receipt.rejected, [{ format: "jdogo", reason: "encode error" }]);
+    assert.strictEqual(r.receipt.fallback, "json");
+  } finally { doc.encode = original; }
+
+  doc.encode = () => "[]";
+  try {
+    const r = opt(rows);
+    assert.deepStrictEqual(r.receipt.rejected, [{ format: "jdogo", reason: "does not round-trip" }]);
+    assert.deepStrictEqual(JSON.parse(r.text), rows);
+  } finally { doc.encode = original; }
+
+  const over = opt(rows, { tokenBudget: 10 }).receipt;
+  assert.strictEqual(over.budgetTokens, 10);
+  assert.strictEqual(over.overBudget, true);
+  assert.strictEqual(opt(rows, { tokenBudget: 100000 }).receipt.overBudget, false);
+  for (const bad of [0, -1, 2.5]) assert.throws(() => opt(rows, { tokenBudget: bad }), /tokenBudget/);
+  console.log("✓ Receipt: rejected formats and token budget");
+}

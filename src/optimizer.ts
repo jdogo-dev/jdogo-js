@@ -44,6 +44,17 @@ export interface Receipt {
   savedPercent: number;
   fallback: string | null;
   encodeMs: number;
+  /** Formats that were not offered, and why: REJECT_NOT_LOSSLESS or REJECT_ENCODE_ERROR. */
+  rejected: RejectedFormat[];
+  /** Present only when optimize() was given a tokenBudget. */
+  budgetTokens?: number;
+  /** Whether the chosen text, instruction included, is over tokenBudget. Present only with a budget. */
+  overBudget?: boolean;
+}
+
+export interface RejectedFormat {
+  format: string;
+  reason: string;
 }
 
 export interface OptimizeResult {
@@ -58,7 +69,12 @@ export interface OptimizeOptions {
   countTokens?: (text: string) => number;
   /** Name shown in the receipt for countTokens, e.g. "o200k_base". */
   tokenizer?: string;
+  /** Report in the receipt whether the chosen text, instruction included, fits this many tokens. The cheapest lossless text is chosen either way. */
+  tokenBudget?: number;
 }
+
+export const REJECT_NOT_LOSSLESS = "does not round-trip";
+export const REJECT_ENCODE_ERROR = "encode error";
 
 export const REASON_FEWEST = "fewest tokens";
 export const REASON_INSTRUCTION = "instruction costs more than it saves";
@@ -133,16 +149,25 @@ export function optimize(data: unknown, options: OptimizeOptions = {}): Optimize
   const jsonMs = now() - t0;
   const jsonTokens = count(jsonText);
 
+  const budget = options.tokenBudget;
+  if (budget !== undefined && !(Number.isInteger(budget) && budget > 0)) throw new Error("tokenBudget must be a positive integer");
   let jdogoText: string | null = null;
   let jdogoMs = 0;
+  const rejected: RejectedFormat[] = [];
   try {
     t0 = now();
     const text = mode === "typed" ? typedEncode(data) : mode === "readable" ? encodeLegibleKeys(data) : docEncode(data);
     jdogoMs = now() - t0;
-    const back = mode === "typed" ? typedDecode(text) : docDecode(text);
-    if (sameValue(back, JSON.parse(jsonText))) jdogoText = text;
+    let back: unknown;
+    try {
+      back = mode === "typed" ? typedDecode(text) : docDecode(text);
+    } catch {
+      back = undefined;
+    }
+    if (back !== undefined && sameValue(back, JSON.parse(jsonText))) jdogoText = text;
+    else rejected.push({ format: name, reason: REJECT_NOT_LOSSLESS });
   } catch {
-    jdogoText = null;
+    rejected.push({ format: name, reason: REJECT_ENCODE_ERROR });
   }
 
   const candidates: CandidateFormat[] = [];
@@ -181,8 +206,13 @@ export function optimize(data: unknown, options: OptimizeOptions = {}): Optimize
       savedPercent: jsonTokens ? Math.round((saved * 1000) / jsonTokens) / 10 : 0,
       fallback,
       encodeMs: Math.round((chosen === "json" ? jsonMs : jdogoMs) * 100) / 100,
+      rejected,
     },
   };
+  if (budget !== undefined) {
+    result.receipt.budgetTokens = budget;
+    result.receipt.overBudget = (chosen === "json" ? jsonTokens : jdogoTokens + instructionTokens) > budget;
+  }
   if (receiptListeners.length) notifyReceipt(result.receipt);
   return result;
 }
