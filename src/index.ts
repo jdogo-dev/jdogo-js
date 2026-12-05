@@ -17,13 +17,14 @@ import { encode as docEncode } from "./doc";
 import { encodeLegibleKeys } from "./legible";
 import { typedEncode } from "./typed";
 import { readAuto } from "./read";
-import { JDogoError, DecodeError, LimitError } from "./errors";
+import { JDogoError, DecodeError, EncodeError, LimitError } from "./errors";
+import { prepare } from "./value";
 
 export { optimize, onReceipt } from "./optimizer";
-export type { OptimizeResult, OptimizeOptions, Receipt, CandidateFormat } from "./optimizer";
+export type { OptimizeResult, OptimizeOptions, Receipt, CandidateFormat, RejectedFormat } from "./optimizer";
 export { ask } from "./ai";
 export type { AskResult, AskOptions, AskLlmCallable, AskTokens, PromptMode } from "./ai";
-export { JDogoError, DecodeError, LimitError };
+export { JDogoError, DecodeError, EncodeError, LimitError };
 
 /** The version of this package. */
 declare const require: any;
@@ -39,25 +40,19 @@ export interface EncodeOptions {
   timeDeltas?: boolean;
 }
 
-function checkDepth(obj: unknown, maxDepth: number = MAX_DEPTH): void {
-  const stack: Array<[unknown, number]> = [[obj, 1]];
-  while (stack.length) {
-    const [v, d] = stack.pop()!;
-    if (v === null || typeof v !== "object") continue;
-    if (d > maxDepth) throw new LimitError(`Maximum nesting depth exceeded: ${d} > ${maxDepth}`);
-    const children = Array.isArray(v) ? v : Object.values(v as Record<string, unknown>);
-    for (const c of children) stack.push([c, d + 1]);
-  }
-}
-
-/** Write a value as JDogo text. Every value reads back exactly with decode(). */
+/**
+ * Write a value as JDogo text. Every value reads back exactly with decode().
+ * The value is JSON data: plain objects and arrays, strings, numbers, booleans and null (undefined is left out
+ * of objects, as JSON.stringify does). A Date, Map, Set, BigInt, function or symbol throws EncodeError instead
+ * of being changed.
+ */
 export function encode(data: unknown, options: EncodeOptions = {}): string {
   const mode = options.mode ?? "compact";
   if (mode !== "compact" && mode !== "readable" && mode !== "typed") {
     throw new Error(`unknown mode ${JSON.stringify(mode)}: use compact, readable or typed`);
   }
   if (options.timeDeltas && mode !== "compact") throw new Error("timeDeltas works with mode \"compact\" only");
-  checkDepth(data);
+  data = prepare(data, MAX_DEPTH);
   if (mode === "typed") return typedEncode(data);
   if (mode === "readable") return encodeLegibleKeys(data);
   return docEncode(data, { timeDeltas: options.timeDeltas === true });

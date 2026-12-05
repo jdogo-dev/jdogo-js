@@ -4,7 +4,7 @@ const assert = require("assert");
 
 const root = require("jdogo"); // self-reference through package.json "exports"
 assert.deepStrictEqual(Object.keys(root).sort(), [
-  "DecodeError", "JDogoError", "LimitError", "MAX_DEPTH", "VERSION",
+  "DecodeError", "EncodeError", "JDogoError", "LimitError", "MAX_DEPTH", "VERSION",
   "ask", "decode", "encode", "onReceipt", "optimize",
 ].sort());
 assert.strictEqual(root.VERSION, require("../package.json").version);
@@ -39,3 +39,18 @@ assert.throws(() => root.encode(deep), (e) => e instanceof root.LimitError);
 
 console.log("✓ API surface: root core, five subpaths, internals hidden, typed errors");
 
+
+// 3.0: encode() and optimize() take JSON data and refuse anything they would have to change.
+{
+  class Point { constructor() { this.x = 1; } }
+  for (const v of [new Date(0), new Map(), new Set(), 10n, () => 1, Symbol("s"), new Uint8Array([1]), { toJSON() { return 1; } }, undefined]) {
+    assert.throws(() => root.encode(v), (e) => e instanceof root.EncodeError && e instanceof root.JDogoError, String(typeof v));
+    assert.throws(() => root.optimize(v), (e) => e instanceof root.EncodeError, String(typeof v));
+  }
+  assert.throws(() => root.encode([{ a: [1, { b: new Date(0) }] }]), /Date at \$\[0\]\["a"\]\[1\]\["b"\]/);
+  assert.strictEqual(root.encode({ a: undefined, b: 1 }), root.encode({ b: 1 })); // left out, as JSON.stringify does
+  assert.deepStrictEqual(root.decode(root.encode([1, undefined])), [1, null]);
+  assert.deepStrictEqual(root.decode(root.encode(new Point())), { x: 1 });
+  assert.strictEqual(root.encode(NaN), "null");
+  console.log("✓ encode takes JSON data; EncodeError for the rest");
+}
