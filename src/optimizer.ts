@@ -5,6 +5,7 @@
 import { typedEncode, typedDecode } from "./typed";
 import { encode as docEncode, decode as docDecode } from "./doc";
 import { encodeLegibleKeys, instructionFor } from "./legible";
+import { prepare } from "./value";
 
 const PIECES = / ?[A-Za-z]+|\d+|[^\sA-Za-z\d]+|\s+/g;
 
@@ -143,6 +144,7 @@ export function optimize(data: unknown, options: OptimizeOptions = {}): Optimize
   const tokenizer = options.countTokens ? `${options.tokenizer ?? "custom"} (measured)` : "estimated (within about 15%)";
   const name = mode === "typed" ? "jdogo-typed" : "jdogo";
 
+  data = prepare(data, 64); // the same values as encode(): EncodeError or LimitError for anything else
   let t0 = now();
   const jsonText = JSON.stringify(data);
   if (jsonText === undefined) throw new Error("optimize: data must be a JSON value");

@@ -1,0 +1,77 @@
+/**
+ * The values encode() and optimize() accept: the JSON data model, as JSON.stringify writes it.
+ *
+ * Plain objects and arrays, strings, numbers, booleans and null. NaN and the infinities are written null.
+ * undefined is left out of objects and written null in arrays, as JSON.stringify does. Class instances are
+ * written by their own enumerable properties, as JSON.stringify does. Anything JSON has no faithful form for
+ * (BigInt, functions, symbols, Date, Map, Set, RegExp, typed arrays, objects with toJSON) throws EncodeError,
+ * naming the type and where it is, instead of being changed: JDogo promises the value back exactly.
+ */
+import { EncodeError, LimitError } from "./errors";
+
+type Link = [Link, string | number] | null;
+
+function where(link: Link): string {
+  const keys: Array<string | number> = [];
+  for (let l = link; l !== null; l = l[0]) keys.push(l[1]);
+  return "$" + keys.reverse().map((k) => (typeof k === "number" ? `[${k}]` : `[${JSON.stringify(k)}]`)).join("");
+}
+
+function typeName(v: unknown): string {
+  if (typeof v !== "object" || v === null) return typeof v;
+  const c = (v as { constructor?: { name?: string } }).constructor;
+  return c && c.name ? c.name : "object";
+}
+
+function refused(v: object): boolean {
+  if (v instanceof Date || v instanceof Map || v instanceof Set || v instanceof WeakMap || v instanceof WeakSet ||
+      v instanceof RegExp || v instanceof Promise || ArrayBuffer.isView(v) || v instanceof ArrayBuffer) return true;
+  return typeof (v as { toJSON?: unknown }).toJSON === "function";
+}
+
+/** Checks a value against the JSON data model and the depth limit. Returns it, or a copy when undefined had to be dropped. */
+export function prepare(obj: unknown, maxDepth: number): unknown {
+  if (obj === undefined) throw new EncodeError("undefined has no JSON form");
+  let hasUndefined = false;
+  const stack: Array<[unknown, number, Link]> = [[obj, 1, null]];
+  while (stack.length) {
+    const [v, d, link] = stack.pop()!;
+    const t = typeof v;
+    if (v === null || t === "string" || t === "number" || t === "boolean") continue;
+    if (v === undefined) { hasUndefined = true; continue; }
+    if (t !== "object") {
+      throw new EncodeError(`${t} at ${where(link)} has no JSON form; convert it first (for example a BigInt to a string)`);
+    }
+    if (refused(v as object)) {
+      throw new EncodeError(`${typeName(v)} at ${where(link)} has no JSON form; convert it first (for example a Date to an ISO string, a Map or Set to an array)`);
+    }
+    if (d > maxDepth) throw new LimitError(`Maximum nesting depth exceeded: ${d} > ${maxDepth}`);
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) {
+        const c = v[i];
+        if (c === undefined) hasUndefined = true;
+        else if (c !== null && typeof c !== "string" && typeof c !== "number" && typeof c !== "boolean") stack.push([c, d + 1, [link, i]]);
+      }
+    } else {
+      for (const k of Object.keys(v as object)) {
+        const c = (v as Record<string, unknown>)[k];
+        if (c === undefined) hasUndefined = true;
+        else if (c !== null && typeof c !== "string" && typeof c !== "number" && typeof c !== "boolean") stack.push([c, d + 1, [link, k]]);
+      }
+    }
+  }
+  return hasUndefined ? dropUndefined(obj) : obj;
+}
+
+function dropUndefined(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map((c) => (c === undefined ? null : dropUndefined(c)));
+  if (v !== null && typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(v)) {
+      const c = (v as Record<string, unknown>)[k];
+      if (c !== undefined) out[k] = dropUndefined(c);
+    }
+    return out;
+  }
+  return v;
+}
