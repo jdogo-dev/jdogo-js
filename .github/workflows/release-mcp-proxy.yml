@@ -16,6 +16,9 @@ name: Release @jdogo/mcp-proxy
 on:
   push:
     tags: ['mcp-proxy-v*.*.*']
+  # Run by hand (Actions > Release @jdogo/mcp-proxy > Run workflow) to check the trusted publisher on
+  # npmjs.com without publishing: the verify job only performs npm's token exchange.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,8 +28,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Check the npm trusted publisher (no publish)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # Same environment and workflow file as a real publish: npm accepts the exchange only if both match
+    # the trusted publisher configured for @jdogo/mcp-proxy.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Exchange the GitHub OIDC token for an npm publish token (the token is not printed or used)
+        run: |
+          node -e '
+          (async () => {
+            const req = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+            req.searchParams.append("audience", "npm:registry.npmjs.org");
+            const id = (await (await fetch(req, { headers: { Authorization: "Bearer " + process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN } })).json()).value;
+            const res = await fetch("https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@jdogo%2fmcp-proxy",
+              { method: "POST", headers: { Authorization: "Bearer " + id } });
+            const body = await res.json().catch(() => ({}));
+            if (res.ok && body.token) {
+              console.log("Trusted publisher OK: npm accepts publishes of @jdogo/mcp-proxy from " + process.env.GITHUB_REPOSITORY + ", release-mcp-proxy.yml, environment release.");
+            } else {
+              console.log("Trusted publisher NOT accepted: HTTP " + res.status + " " + (body.message || body.error || ""));
+              process.exit(1);
+            }
+          })();'
+
   publish:
     name: Test, build and publish @jdogo/mcp-proxy to npm
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # Publishing runs in the "release" environment, the one the trusted publisher names.
     environment: release
