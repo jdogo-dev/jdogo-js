@@ -1,0 +1,91 @@
+name: Release @jdogo/mcp-proxy
+
+# Pushing a tag mcp-proxy-vX.Y.Z publishes that version of @jdogo/mcp-proxy to npm.
+# The proxy has its own version (mcp-proxy/package.json), so it has its own tag and workflow: the
+# jdogo package's release.yml listens to vX.Y.Z tags only.
+#
+# npm trusted publishing (OIDC): no npm token is stored anywhere. The trusted publisher is configured
+# on npmjs.com (@jdogo/mcp-proxy > Settings > Trusted Publisher) for jdogo-dev/jdogo-js, workflow
+# release-mcp-proxy.yml, environment release. npm only creates provenance for public repositories,
+# so add --provenance to the publish command once this repository is public.
+#
+# In the repository the proxy depends on the jdogo package beside it ("file:.."). The published
+# package must depend on a released jdogo: this workflow sets dependencies.jdogo to ^<root version>,
+# checks that version is on npm, and runs the tests again against it before publishing.
+
+on:
+  push:
+    tags: ['mcp-proxy-v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-mcp-proxy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Test, build and publish @jdogo/mcp-proxy to npm
+    runs-on: ubuntu-latest
+    # Publishing runs in the "release" environment, the one the trusted publisher names.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write   # trusted publishing
+    defaults:
+      run:
+        working-directory: mcp-proxy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          # The repositories are private: GITHUB_TOKEN can only read this one
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check the tag matches mcp-proxy/package.json
+        run: |
+          test "$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME#mcp-proxy-v}" \
+            || { echo "Tag $GITHUB_REF_NAME does not match the version in mcp-proxy/package.json"; exit 1; }
+      - name: Check npm supports trusted publishing (11.5.1 or later)
+        run: |
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)" \
+            || { echo "npm $(npm --version) is too old for trusted publishing"; exit 1; }
+      - name: Build the jdogo package beside it
+        working-directory: .
+        run: |
+          npm ci
+          npm run build
+      - name: Test against the in-repo jdogo
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - name: Depend on the released jdogo
+        run: |
+          JDOGO="$(node -p "require('../package.json').version")"
+          npm view "jdogo@$JDOGO" version >/dev/null 2>&1 \
+            || { echo "jdogo@$JDOGO is not on npm: release jdogo first"; exit 1; }
+          npm pkg set "dependencies.jdogo=^$JDOGO"
+          echo "dependencies.jdogo = ^$JDOGO"
+      - name: Test again against the released jdogo
+        run: |
+          rm -rf node_modules/jdogo
+          npm install --no-save --no-package-lock "jdogo@$(node -p "require('./package.json').dependencies.jdogo")"
+          node -p "'testing with jdogo ' + require('jdogo/package.json').version"
+          npm test
+      - name: Package contents
+        run: npm pack --dry-run
+      - name: Publish
+        run: |
+          # A version published by hand (npm needs the package to exist before a trusted publisher can
+          # be added, so 3.0.0 was published manually) is not published again.
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm view "@jdogo/mcp-proxy@$VERSION" version >/dev/null 2>&1; then
+            echo "@jdogo/mcp-proxy@$VERSION is already on npm; nothing to publish."
+          else
+            npm publish --access public
+          fi
