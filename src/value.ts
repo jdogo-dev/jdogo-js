@@ -76,3 +76,55 @@ function dropUndefined(v: unknown): unknown {
   }
   return v;
 }
+
+/**
+ * A copy of obj in the JSON data model, with every value JSON has no form for replaced by convertOne(value), as
+ * Python's json.dumps(default=...) does. convertOne returns a JSON value (which may hold more values to convert)
+ * or throws.
+ */
+export function convert(obj: unknown, convertOne: (value: unknown) => unknown, maxDepth: number): unknown {
+  const walk = (v: unknown, d: number, link: Link): unknown => {
+    const t = typeof v;
+    if (v === null || t === "string" || t === "number" || t === "boolean" || t === "bigint") return v;
+    if (d > maxDepth) throw new LimitError(`Maximum nesting depth exceeded: ${d} > ${maxDepth}`);
+    if (t === "object" && !refused(v as object)) {
+      if (Array.isArray(v)) return v.map((c, i) => (c === undefined ? null : walk(c, d + 1, [link, i])));
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(v as object)) {
+        const c = (v as Record<string, unknown>)[k];
+        if (c !== undefined) out[k] = walk(c, d + 1, [link, k]);
+      }
+      return out;
+    }
+    let replaced: unknown;
+    try {
+      replaced = convertOne(v);
+    } catch (e) {
+      throw new EncodeError(`${t === "object" ? typeName(v) : t} at ${where(link)} has no JSON form and default() did not convert it: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (replaced === v) throw new EncodeError(`default() returned the same ${typeName(v)} at ${where(link)}`);
+    if (replaced === undefined) throw new EncodeError(`default() returned undefined at ${where(link)}`);
+    return walk(replaced, d + 1, link);
+  };
+  if (obj === undefined) throw new EncodeError("undefined has no JSON form");
+  return walk(obj, 1, null);
+}
+
+/**
+ * A ready default for encode(): toJSON() where a value has it (Date, and most date, decimal and ORM types), a Map
+ * as an object (keys as strings), a Set as an array, typed arrays as arrays of numbers. Anything else throws.
+ */
+export function jsonDefault(value: unknown): unknown {
+  if (value !== null && typeof value === "object") {
+    const toJSON = (value as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === "function") return toJSON.call(value);
+    if (value instanceof Map) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of value) out[String(k)] = v;
+      return out;
+    }
+    if (value instanceof Set) return Array.from(value);
+    if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return Array.from(value as unknown as ArrayLike<number>);
+  }
+  throw new TypeError(`${typeof value === "object" && value !== null ? typeName(value) : typeof value} is not a type jsonDefault converts`);
+}

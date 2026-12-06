@@ -4,8 +4,8 @@ const assert = require("assert");
 
 const root = require("jdogo"); // self-reference through package.json "exports"
 assert.deepStrictEqual(Object.keys(root).sort(), [
-  "DecodeError", "EncodeError", "JDogoError", "LimitError", "MAX_DEPTH", "VERSION",
-  "ask", "decode", "encode", "onReceipt", "optimize",
+  "DecodeError", "EncodeError", "JDogoError", "LimitError", "MAX_COLLECTION", "MAX_DEPTH", "MAX_EXPANSION", "VERSION",
+  "ask", "decode", "encode", "jsonDefault", "onReceipt", "optimize",
 ].sort());
 assert.strictEqual(root.VERSION, require("../package.json").version);
 

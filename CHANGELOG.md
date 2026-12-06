@@ -2,7 +2,15 @@
 
 All notable changes to the TypeScript / JavaScript implementation. The format itself is versioned in [jdogo-spec](https://github.com/jdogo-dev/jdogo-spec).
 
-## [Unreleased]
+## [3.0.1] - 2026-12-06
+
+Spec 2.3.2. No output changes: every document is written with the same bytes as 3.0.0.
+
+- **Security: expansion limit (spec 2.3.2 section 8).** Column constants, dictionary entries, prefixes, suffixes and `^` cells let a short document stand for far more data: 0.3 MB could read as 10 GB once written out. Decoding now counts what these copy and throws `LimitError` past 50,000,000 characters. Stream readers count per row.
+- **`decode(text, { maxDepth, maxCollection, maxExpansion })`**, so tables of more than 100,000 rows can be read by raising `maxCollection`. Unknown option names throw `TypeError` in `encode` and `decode` (a misspelt option used to be ignored). A limit error is no longer retried as 1.x text. New exports `MAX_COLLECTION` and `MAX_EXPANSION`.
+- **`StreamReader` reads any number of rows by default;** before, a stream stopped at 100,000 rows. Lists inside a row are still held to 100,000 items, and an explicit `maxCollection` still bounds the rows too, as before. The new third argument `{ maxExpansion }` sets the per-row expansion limit. `feed()` no longer copies the rest of the buffer once per line.
+- **`encode(data, { default })`**, as Python's `json.dumps(default=...)`, and **`jsonDefault`**: `toJSON()` (Date, and most date, decimal and ORM types), Map, Set and typed arrays. Without `default`, other values still throw `EncodeError`.
+- **Faster long strings:** a quoted string is copied in one slice per run between escapes. A 4 MB string decodes in milliseconds instead of about 0.8 s.
 
 - **`@jdogo/mcp-proxy` 3.0.0**, its first release: version `3.0.0` (was `3.0.0-dev.0`). The published package depends on `jdogo` `^3.0.0`; in the repository it keeps `file:..`, so CI tests the proxy against the current `jdogo` code.
 
