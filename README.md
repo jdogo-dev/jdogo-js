@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/jdogo"><img src="https://img.shields.io/npm/v/jdogo.svg?style=flat-square&label=npm&color=2563eb" alt="npm"></a>
-  <a href="https://www.npmjs.com/package/jdogo"><img src="https://img.shields.io/badge/types-TypeScript-2563eb?style=flat-square" alt="TypeScript"></a>
+  <a href="https://www.npmjs.com/package/jdogo"><img src="https://img.shields.io/npm/v/jdogo.svg?style=flat-square&logo=npm&logoColor=white&label=npm&color=cb3837" alt="npm"></a>
+  <a href="https://www.npmjs.com/package/jdogo"><img src="https://img.shields.io/badge/types-TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript"></a>
   <a href="https://github.com/jdogo-dev/jdogo-spec"><img src="https://img.shields.io/badge/spec-2.3.2-0f172a?style=flat-square" alt="Spec 2.3.2"></a>
   <a href="https://www.apache.org/licenses/LICENSE-2.0"><img src="https://img.shields.io/badge/license-Apache--2.0-10b981?style=flat-square" alt="Apache-2.0"></a>
   <a href="https://jdogo.dev/docs/sdk/typescript"><img src="https://img.shields.io/badge/docs-jdogo.dev-f5b700?style=flat-square" alt="Docs"></a>
