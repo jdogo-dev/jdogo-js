@@ -130,7 +130,7 @@ Everything else is in a subpath that states how stable it is:
 
 Stable: no breaking change before the next major version. Beta: may change in a minor release, always listed in the changelog. Experimental: may change or go in any release. Anything not listed here is internal and is not reachable through the package's `exports`.
 
-Upgrading from 2.x: see the [changelog](CHANGELOG.md#300---unreleased) for every renamed or moved name.
+Upgrading from 2.x: see the [changelog](CHANGELOG.md#300---2026-12-05) for every renamed or moved name.
 
 ### Command line
 
