@@ -58,12 +58,15 @@ function isWhitespace(c: string): boolean {
 }
 
 function isInt(v: unknown): v is number {
-  return typeof v === "number" && Number.isInteger(v) && Math.abs(v) < 1e15 && !Object.is(v, -0);
+  // Any safe integer is written with its digits, as Java and Python write an integer; JavaScript has no separate
+  // integer type, so 1e15 read from JSON is an integer here too
+  return typeof v === "number" && Number.isSafeInteger(v) && !Object.is(v, -0);
 }
 
 function jtype(v: unknown): string {
   if (v === null || v === undefined) return "null";
   if (typeof v === "boolean") return "bool";
+  if (typeof v === "bigint") return "int"; // an integer beyond the safe range, written with every digit (Java: BigInteger)
   if (typeof v === "number") return Number.isInteger(v) ? "int" : "float";
   if (typeof v === "string") return "str";
   if (Array.isArray(v)) return "list";
@@ -215,6 +218,7 @@ function writeInline(v: unknown, inWrap: boolean, top: boolean): string {
   if (v === null || v === undefined) return "~";
   if (typeof v === "string") return writeString(v, inWrap, top);
   if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "bigint") return v.toString();
   if (typeof v === "number") return isInt(v) ? intString(v) : javaDoubleString(v);
   if (Array.isArray(v)) return "[" + v.map((e) => writeInline(e, inWrap, false)).join(",") + "]";
   if (isObj(v)) return "{" + Object.entries(v).map(([k, e]) => writeKey(k) + ":" + writeInline(e, inWrap, false)).join(",") + "}";
@@ -238,6 +242,8 @@ interface Opts {
   nest: boolean;
   question?: string | null;
   sawNested: boolean;
+  /** No prefix or suffix is taken out of any column (encodeLegibleVerbatim). */
+  verbatim?: boolean;
 }
 
 const newField = (name: string): Field => ({ name, kind: ANY, wrapped: false, prefix: null, suffix: null, trimIntegral: false });
@@ -518,7 +524,7 @@ function optimizeLeaf(f: Field, vals: Cell[], o: Opts, isFirst: boolean): void {
   const strs = vals as string[];
   const n = strs.length;
   // Dates and timestamps stay whole: a model compares them with the times a question names.
-  const ident = isIdentifierColumn(f.name, vals, isFirst) || quotedByQuestion(strs, o.question)
+  const ident = !!o.verbatim || isIdentifierColumn(f.name, vals, isFirst) || quotedByQuestion(strs, o.question)
     || strs.every((x) => ISO_DATE_TIME.test(x));
   let pfx = ident ? "" : snapPrefix(strs);
   let sfx = ident ? "" : snapSuffix(strs, pfx.length);
@@ -548,6 +554,7 @@ function stripAffix(s: string | null, pfx: string | null, sfx: string | null): s
 export function scalarText(v: unknown): string | null {
   if (typeof v === "string") return v;
   if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "bigint") return v.toString();
   if (typeof v === "number") return isInt(v) ? intString(v) : javaDoubleString(v);
   return null;
 }
@@ -711,11 +718,12 @@ function encodeWith(v: unknown, o: Opts): string | null {
 
 // ------------------------------------------------------------------ hybrid rows
 
-const isHybridScalar = (v: unknown) => v === null || v === undefined || ["string", "number", "boolean"].includes(typeof v);
+const isHybridScalar = (v: unknown) => v === null || v === undefined || ["string", "number", "bigint", "boolean"].includes(typeof v);
 
 function writeHybridScalar(v: unknown): string {
   if (v === null || v === undefined) return "~";
   if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "bigint") return v.toString();
   if (typeof v === "number") {
     // Record lines keep a fraction's leading zero (spec 2.3 rule 7.4): every record reader takes 0.5 as a number.
     const t = numToken(v);
@@ -794,11 +802,11 @@ export function encodeHybrid(rows: Obj[]): string | null {
 
 // ------------------------------------------------------------------ public API
 
-function encode(v: unknown, question: string | null | undefined, denseSparse: boolean): string {
-  const nested: Opts = { nest: true, question, sawNested: false };
+function encode(v: unknown, question: string | null | undefined, denseSparse: boolean, verbatim = false): string {
+  const nested: Opts = { nest: true, question, sawNested: false, verbatim };
   let res = encodeWith(v, nested);
   if (res === null || nested.sawNested) {
-    const flat = encodeWith(v, { nest: false, question, sawNested: false });
+    const flat = encodeWith(v, { nest: false, question, sawNested: false, verbatim });
     if (flat !== null && (res === null || flat.length <= res.length)) res = flat;
   }
   if (Array.isArray(v) && v.length >= 2 && v.every(isObj)
@@ -818,6 +826,15 @@ export function encodeLegibleKeys(v: unknown, question?: string | null): string 
   return encode(v, question, false);
 }
 
+/**
+ * Readable JDogo with every value written in full (Java DocCodec.encodeLegibleVerbatim): no column has a prefix or
+ * suffix taken out. Live agent runs showed models dropping such prefixes even when the instruction explains them;
+ * the MCP proxy writes this form (spec 2.4 rule 3.3). Keys once per table and constant columns stay.
+ */
+export function encodeLegibleVerbatim(v: unknown): string {
+  return encode(v, null, false, true);
+}
+
 /** Like encodeLegibleKeys, but wide sparse rows stay one CSV table instead of '@:' hybrid rows. */
 export function encodeLegibleKeysDense(v: unknown, question?: string | null): string {
   return encode(v, question, true);
@@ -834,7 +851,7 @@ export function instructionFor(payload: string): string {
     const cols = nl0 < 0 ? payload.slice(2) : payload.slice(2, nl0);
     const rows = payload.split("\n").length - 1;
     const lead = cols ? "Each row starts with " + cols.split(",").join(", ") + " (comma-separated), then lists" : "Each row lists";
-    return "Data has " + rows + (rows === 1 ? " row" : " rows") + ", one per line after the '@:' header line. " + lead
+    return "Data has " + countText(rows) + ", one per line after the '@:' header line. " + lead
       + " only the other fields it has, as name=value separated by spaces; a field not listed is missing from that row."
       + (payload.includes("=~") || payload.includes(",~") ? " '~' is null." : "");
   }
@@ -856,7 +873,7 @@ export function instructionFor(payload: string): string {
   const empty = lines.some((l) => l.startsWith(",") || l.endsWith(",") || l.includes(",,"));
   const cells: string[] = [], notes: string[] = [];
   const nested = describe(specs, cells, notes);
-  const rowsText = rows + (rows === 1 ? " row" : " rows");
+  const rowsText = countText(rows);
   let s: string;
   if (nested) {
     s = "Data is a table of " + rowsText + ", one per line after the '@' header line. Each row's cells, in order: "
@@ -869,6 +886,12 @@ export function instructionFor(payload: string): string {
   if (nulls) s += " '~' is null.";
   if (empty) s += " An empty cell means the row does not have that field.";
   return s;
+}
+
+// "all N rows (the complete result...)": told only "N rows", a model that cannot count the lines by eye takes the
+// table for a summary or a cut-off page and fetches again (Qwen3.8 Flash, 5 of 5 fetch runs, FAILURES.md).
+function countText(rows: number): string {
+  return rows < 2 ? rows + (rows === 1 ? " row" : " rows") : "all " + rows + " rows (the complete result; nothing was left out)";
 }
 
 const CONST_NOTE = "'col=V' means every row has value V; that column is not repeated in the rows.";
@@ -888,7 +911,11 @@ function formatCellName(name: string): string {
   return name.includes(",") ? "\"" + name + "\"" : name;
 }
 
-function describe(specs: Spec[], cells: string[], notes: string[]): boolean {
+// Columns of a flattened object are named by their path (head.ref, base.ref), and each list or wrapped object is
+// described before the lists inside it: bare names made "ref, sha, ref, sha" ambiguous, and inner-first notes
+// described a nested list before its parent. `rel` is the path inside the current row or list entry (cell names),
+// `abs` the path from the row (note names).
+function describe(specs: Spec[], cells: string[], notes: string[], rel = "", abs = ""): boolean {
   let nested = false;
   for (const s of specs) {
     if (s.constValue !== null) {
@@ -897,25 +924,23 @@ function describe(specs: Spec[], cells: string[], notes: string[]): boolean {
     }
     if (s.kind === 1 && !s.wrapped) {
       nested = true;
-      describe(s.sub, cells, notes);
+      describe(s.sub, cells, notes, rel + s.name + ".", abs + s.name + ".");
       continue;
     }
-    cells.push(formatCellName(s.name));
-    if (s.kind === 1) {
+    const path = abs + s.name;
+    cells.push(formatCellName(rel + s.name));
+    if (s.kind === 1 || s.kind === 2) {
       nested = true;
-      const sub: string[] = [];
-      describe(s.sub, sub, notes);
-      notes.push(s.name + " is written as (" + sub.join(",") + "), left empty when missing.");
-    } else if (s.kind === 2) {
-      nested = true;
-      const sub: string[] = [];
-      describe(s.sub, sub, notes);
-      notes.push(s.name + " is a list in [ ] with one entry per ';'; each entry is " + (s.wrapped ? "(" + sub.join(",") + ") or ~" : sub.join(",")) + ".");
+      const sub: string[] = [], inner: string[] = [];
+      describe(s.sub, sub, inner, "", path + ".");
+      notes.push(s.kind === 1 ? path + " is written as (" + sub.join(",") + "), left empty when missing."
+        : path + " is a list in [ ] with one entry per ';'; each entry is " + (s.wrapped ? "(" + sub.join(",") + ") or ~" : sub.join(",")) + ".");
+      for (const n of inner) if (n !== CONST_NOTE || !notes.includes(n)) notes.push(n);
     } else if (s.prefix !== null || s.suffix !== null) {
       // Describe the column, not a task: told to "add" text, some models narrate doing it instead of answering.
       const what = s.prefix !== null && s.suffix !== null ? "starts with '" + s.prefix + "' and ends with '" + s.suffix + "'"
         : s.prefix !== null ? "starts with '" + s.prefix + "'" : "ends with '" + s.suffix + "'";
-      notes.push("In column " + s.name + " (header '" + s.raw + "'), every value " + what + "; the rows leave that part out.");
+      notes.push("In column " + path + " (header '" + s.raw + "'), every value " + what + "; the rows leave that part out.");
     }
   }
   return nested;
