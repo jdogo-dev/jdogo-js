@@ -4,7 +4,8 @@ const fs = require("fs");
 const path = require("path");
 const { encode, decode, DecodeError, LimitError, JDogoError } = require("jdogo");
 
-const v = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "api_vectors.json"), "utf8"));
+// Read with jdogo's own reader: JSON.parse would round integers beyond 2^53 before the encoder sees them
+const v = decode(fs.readFileSync(path.join(__dirname, "..", "spec", "fixtures", "api_vectors.json"), "utf8"));
 const ERRORS = {
   decode: (e) => e instanceof DecodeError,
   limit: (e) => e instanceof LimitError,

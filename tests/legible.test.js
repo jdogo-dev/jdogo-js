@@ -35,7 +35,7 @@ assert.ok(exact >= 150, "exact vectors: " + exact);
 
 const rows = Array.from({ length: 29 }, (_, i) => ({ tx_id: "TX_" + (i + 1), amount: i + 1.5 }));
 const p = formatPrompt(rows, "Total?");
-assert.ok(p.startsWith("Data is a CSV table of 29 rows"));
+assert.ok(p.startsWith("Data is a CSV table of all 29 rows (the complete result; nothing was left out)"));
 // Tables of 20+ rows are numbered by default (spec 2.3 rule 3.4); numberRows=false turns it off
 assert.ok(p.includes("\n\nData (29 rows):\n@tx_id,amount\n1. TX_1,1.5\n"));
 assert.ok(p.includes("Rows are numbered 1., 2., ... to help counting"));

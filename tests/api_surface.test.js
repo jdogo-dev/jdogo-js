@@ -16,7 +16,7 @@ const subpaths = {
   "jdogo/compute": ["COMPUTE_INSTRUCTION", "COMPUTE_ROUTING_INSTRUCTION", "formatComputePrompt", "formatQueryPrompt",
     "formatRoutingPrompt", "ground", "isCountQuestion", "isGroupByQuery", "isNeedRows", "parseComputeAnswer",
     "parseGroundedAnswer", "runCompute", "schemaCard", "verifyResult"],
-  "jdogo/prompt": ["STANDARD_JDOGO_SYSTEM_PROMPT", "compressContext", "encodeDense", "estimateTokens", "formatPrompt",
+  "jdogo/prompt": ["STANDARD_JDOGO_SYSTEM_PROMPT", "compressContext", "encodeDense", "encodeVerbatim", "estimateTokens", "formatPrompt",
     "getSystemPromptHeader", "instructionFor", "isPlainTable", "wrapToolOutput"],
   "jdogo/experimental": ["context", "providers"],
 };
