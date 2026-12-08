@@ -344,6 +344,30 @@ function respMsg(id, text) {
   assert.strictEqual(avgPayload.value, 25);
   assert.strictEqual(avgPayload.skipped_non_numeric, 1, "skipped_non_numeric must count only filtered zone=A rows (1), not zone=B rows (3)");
 
+  // 7h. Gemini Hydrogen form 1: "group by <col> where <cond> with count" (where before with)
+  const whereBeforeWithRes = JSON.parse(interceptClientLine(st, callMsg(79, "jdogo_ctx", {
+    op: "query",
+    handle: secEntry.handle,
+    expr: 'group by result where action = "login" with count',
+  })));
+  assert.ok(!whereBeforeWithRes.result.isError, whereBeforeWithRes.result.content[0].text);
+  assert.strictEqual(JSON.parse(whereBeforeWithRes.result.content[0].text).value, "failure");
+
+  // 7i. Gemini Hydrogen form 2: multi-column "group by action, result with count()"
+  const multiColRes = JSON.parse(interceptClientLine(st, callMsg(80, "jdogo_ctx", {
+    op: "query",
+    handle: secEntry.handle,
+    expr: "group by action, result with count()",
+  })));
+  assert.ok(!multiColRes.result.isError, multiColRes.result.content[0].text);
+  const multiPayload = JSON.parse(multiColRes.result.content[0].text);
+  assert.deepStrictEqual(multiPayload.columns, ["action", "result"]);
+  assert.strictEqual(multiPayload.total_groups, 2);
+  assert.deepStrictEqual(multiPayload.value[0].group, { action: "login", result: "failure" });
+  assert.strictEqual(multiPayload.value[0].score, 387); // 107 + 104 + 94 + 82
+  assert.deepStrictEqual(multiPayload.value[1].group, { action: "login", result: "success" });
+  assert.strictEqual(multiPayload.value[1].score, 1);
+
   // Missing 'with' in 'top 2 group by region sum(amount)'
   assert.strictEqual(
     normalizeQueryExpr("top 2 group by region sum(amount)"),

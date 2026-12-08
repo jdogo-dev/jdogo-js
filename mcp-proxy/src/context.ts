@@ -611,20 +611,83 @@ export function normalizeQueryExpr(raw: string): string {
     s = `group by ${col} with ${agg}` + (wherePart ? ` where ${wherePart}` : "") + (havingPart ? ` ${havingPart}` : "");
   }
 
+  // Reorder "[rank | top [N] | bottom [N]] group by <cols> where <cond> with <agg>" -> "... group by <cols> with <agg> where <cond>"
+  const whereBeforeWith = /^((?:rank\s+|(?:top|bottom)(?:\s+\d+)?\s+)?group\s+by\s+[A-Za-z_][A-Za-z0-9_.]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_.]*)*)\s+where\s+(.+?)\s+with\s+(count\s+distinct\([^)]+\)|(?:count|sum|avg|min|max|median)\s*\([^)]+\)|count)(?:\s+(having\s+.+))?$/i.exec(s);
+  if (whereBeforeWith) {
+    const [, head, wherePart, agg, havingPart] = whereBeforeWith;
+    s = `${head} with ${agg} where ${wherePart}` + (havingPart ? ` ${havingPart}` : "");
+  }
+
   // Insert missing "with" in "[rank | top [N] | bottom [N]] group by <col> <agg> ..."
   s = s.replace(
     /\b(group\s+by\s+[A-Za-z_][A-Za-z0-9_.]*)\s+(?!with\b)(count\s+distinct\(|(?:count|sum|avg|min|max|median)\b)/i,
     "$1 with $2",
   );
 
-  // Default omitted aggregate in "[rank | top [N] | bottom [N]] group by <col> [where <cond>]" -> "... with count [where <cond>]"
-  const noAgg = /^((?:rank\s+|(?:top|bottom)(?:\s+\d+)?\s+)?group\s+by\s+[A-Za-z_][A-Za-z0-9_.]*)(?:\s+(where\s+.+))?$/i.exec(s);
+  // Default omitted aggregate in "[rank | top [N] | bottom [N]] group by <cols> [where <cond>]" -> "... with count [where <cond>]"
+  const noAgg = /^((?:rank\s+|(?:top|bottom)(?:\s+\d+)?\s+)?group\s+by\s+[A-Za-z_][A-Za-z0-9_.]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_.]*)*)(?:\s+(where\s+.+))?$/i.exec(s);
   if (noAgg) {
     const [, head, wherePart] = noAgg;
     s = `${head} with count` + (wherePart ? ` ${wherePart}` : "");
   }
 
   return s;
+}
+
+/**
+ * Handles multi-column group-by expressions (e.g. `group by action, result with count where ...`)
+ * by synthesizing a composite key `__jdogo_gb_key` and delegating filtering/aggregation to `runCompute`.
+ */
+function runMultiColumnGroupBy(
+  expr: string,
+  rows: Record<string, unknown>[],
+): {
+  value: Array<{ group: Record<string, unknown>; key: string; score: number }>;
+  columns: string[];
+  totalGroups: number;
+} | null {
+  const m = /^(?:(rank)\s+|(top|bottom)(?:\s+(\d+))?\s+)?group\s+by\s+([A-Za-z_][A-Za-z0-9_.]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_.]*)+)\s+with\s+(count|(?:sum|avg)\s*\([^)]+\))(?:\s+where\s+(.+))?$/i.exec(expr.trim());
+  if (!m) return null;
+  const isRank = Boolean(m[1]);
+  const order = (m[2] || "top").toLowerCase() === "bottom" ? "bottom" : "top";
+  const limit = m[3] ? Math.max(1, Number(m[3])) : undefined;
+  const cols = m[4].split(",").map((c) => c.trim()).filter(Boolean);
+  const agg = m[5];
+  const whereClause = m[6];
+
+  const keyToTuple = new Map<string, Record<string, unknown>>();
+  const keyedRows = rows.map((r) => {
+    const tuple: Record<string, unknown> = {};
+    const parts: string[] = [];
+    for (const c of cols) {
+      const val = c.includes(".") ? getDotPath(r, c) : r[c];
+      tuple[c] = val ?? null;
+      parts.push(String(val ?? "null"));
+    }
+    const key = parts.join(" | ");
+    if (!keyToTuple.has(key)) keyToTuple.set(key, tuple);
+    return { ...r, __jdogo_gb_key: key };
+  });
+
+  const rankExpr = `rank group by __jdogo_gb_key with ${agg}` + (whereClause ? ` where ${whereClause}` : "");
+  const rankRes = runCompute(rankExpr, keyedRows);
+  if (!rankRes.ok || !Array.isArray(rankRes.value)) return null;
+
+  const scored: Array<{ group: Record<string, unknown>; key: string; score: number }> = [];
+  for (const rawKey of rankRes.value) {
+    const key = String(rawKey);
+    const subCond = whereClause
+      ? `(${whereClause}) and __jdogo_gb_key = ${JSON.stringify(key)}`
+      : `__jdogo_gb_key = ${JSON.stringify(key)}`;
+    const sub = runCompute(`${agg} where ${subCond}`, keyedRows);
+    if (sub.ok && typeof sub.value === "number") {
+      scored.push({ group: keyToTuple.get(key) ?? {}, key, score: sub.value });
+    }
+  }
+  scored.sort((a, b) => (order === "bottom" ? a.score - b.score : b.score - a.score));
+
+  const out = isRank || limit === undefined ? scored : scored.slice(0, limit);
+  return { value: out, columns: cols, totalGroups: scored.length };
 }
 
 /**
@@ -827,6 +890,25 @@ export function executeVirtualTool(
         if (retry.ok || (retry.error && (/tie/i.test(retry.error) || /non-numeric/i.test(retry.error)))) {
           expr = normalized;
           res = retry;
+        }
+      }
+      // Multi-column group by (e.g. `group by action, result with count()`)
+      if (!res.ok) {
+        const multi = runMultiColumnGroupBy(normalized, snap.rows);
+        if (multi) {
+          return {
+            text: JSON.stringify({
+              handle,
+              version: snap.version,
+              expr: normalized,
+              columns: multi.columns,
+              value: multi.value,
+              total_groups: multi.totalGroups,
+              total_rows: snap.rows.length,
+              verified: "not checked: group-by-multi",
+            }),
+            verified: false,
+          };
         }
       }
     }
