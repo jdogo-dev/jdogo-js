@@ -2,7 +2,20 @@
 
 All notable changes to the TypeScript / JavaScript implementation. The format itself is versioned in [jdogo-spec](https://github.com/jdogo-dev/jdogo-spec).
 
-## [Unreleased]
+## [3.0.2] - 2026-12-08
+
+Spec 2.3.2. No output changes: every document is written with the same bytes as 3.0.1.
+
+- **Readable instruction wording** (the same text in Python, TypeScript and Java): the sentence that tells a model how to read a readable or `auto` table names nested columns by their full path (`customer.name`), explains list notes outer list first, and says the table holds every row. The encoded data does not change; prompts that include the instruction do.
+- Tests run the shared vectors of spec commit `89e5317` (6 new API cases).
+
+## @jdogo/mcp-proxy 3.2.0 - 2026-12-08
+
+- **Spec 2.4 rules 3.9 to 3.12 and 5.1** (74 recorded sessions, byte for byte with the Java proxy): rewrites the copy of a block in `structuredContent` with it (3.9); turns a part of a JSON array (a `head` or a page) into a table that says it is a part (3.10); `--end-mark` (3.11) and `--max-result-chars` (3.12), both off by default; and a session note in the `initialize` response (5.1, `--no-session-note`).
+- **`--min-chars` now defaults to 2,000** (was 400).
+- The readable instruction wording above.
+
+## @jdogo/mcp-proxy 3.1.0 - 2026-12-06
 
 - **`@jdogo/mcp-proxy` 3.1.0** (spec 2.4.1): reads blocks that are the `str()` of Python values (rule 3.7) and keeps up to three lines of text before JSON (rule 3.8); both then follow the same exactness and token rules, and `_meta.jdogo` adds `source`. 47 of 47 shared sessions byte for byte with the Java proxy. On five official MCP servers it saves 33.2% of all tool output instead of 15.7% (SQLite 0% to 53.5%, fetch 0% to 28.9%), every rewrite exact.
 
