@@ -612,32 +612,73 @@ export function normalizeQueryExpr(raw: string): string {
   return s;
 }
 
-/** Handles group-by tie errors from runCompute by returning the tied groups & their scores as a valid result. */
+/**
+ * Handles group-by tie errors from runCompute by computing the full ranked group list
+ * and returning EVERY strict leader above the cutoff PLUS all tied groups at the cutoff
+ * (never dropping leaders, and never falsely marking a tied result as verified="passed").
+ */
 function resolveGroupByTie(
   expr: string,
   errorMsg: string,
   rows: Record<string, unknown>[],
-): { value: string[]; tied: true; groups: Array<{ group: string; score: unknown }> } | null {
-  const m = /tie[^:]*:\s*(.+)$/i.exec(errorMsg);
-  if (!m) return null;
-  const tiedGroups = m[1].split(",").map((g) => g.trim()).filter(Boolean);
-  if (tiedGroups.length === 0) return null;
+): {
+  leaders: Array<{ group: string; score: number }>;
+  tied_at_cutoff: string[];
+  tied_at_cutoff_count: number;
+  cutoff_score: number;
+  tied_at_position: number;
+  groups: Array<{ group: string; score: number }>;
+  truncated: boolean;
+} | null {
+  if (!/tie/i.test(errorMsg)) return null;
+  const gm = /^(?:(top|bottom)(?:\s+(\d+))?\s+)?group\s+by\s+([A-Za-z_][A-Za-z0-9_.]*)\s+with\s+(count|(?:sum|avg)\s*\([^)]+\))(?:\s+where\s+(.+))?$/i.exec(expr.trim());
+  if (!gm) return null;
+  const order = (gm[1] || "top").toLowerCase() === "bottom" ? "bottom" : "top";
+  const limit = gm[2] ? Math.max(1, Number(gm[2])) : 1;
+  const col = gm[3];
+  const agg = gm[4];
+  const whereClause = gm[5];
 
-  // Try to extract group column, aggregate, and optional where clause to compute exact score per tied group
-  const gm = /group\s+by\s+([A-Za-z_][A-Za-z0-9_.]*)\s+with\s+(count|(?:sum|avg)\s*\([^)]+\))(?:\s+where\s+(.+))?$/i.exec(expr);
-  const groups: Array<{ group: string; score: unknown }> = [];
-  if (gm) {
-    const [, col, agg, whereClause] = gm;
-    for (const g of tiedGroups) {
-      const lit = /^-?\d+(\.\d+)?$/.test(g) ? g : JSON.stringify(g);
-      const subCond = whereClause ? `(${whereClause}) and ${col} = ${lit}` : `${col} = ${lit}`;
-      const sub = runCompute(`${agg} where ${subCond}`, rows);
-      groups.push({ group: g, score: sub.ok ? sub.value : null });
+  // Get all groups via jdogo/compute's own rank query (handles nested paths & where filtering identically)
+  const rankExpr = `rank group by ${col} with ${agg}` + (whereClause ? ` where ${whereClause}` : "");
+  const rankRes = runCompute(rankExpr, rows);
+  if (!rankRes.ok || !Array.isArray(rankRes.value) || rankRes.value.length === 0) return null;
+
+  // Compute exact score for each ranked group (rank group by returns descending order; reverse for bottom)
+  const orderedNames = order === "bottom" ? [...rankRes.value].reverse() : rankRes.value;
+  const scored: Array<{ group: string; score: number }> = [];
+  for (const rawName of orderedNames) {
+    const g = String(rawName);
+    const lit = typeof rawName === "number" ? String(rawName) : JSON.stringify(g);
+    const subCond = whereClause ? `(${whereClause}) and ${col} = ${lit}` : `${col} = ${lit}`;
+    const sub = runCompute(`${agg} where ${subCond}`, rows);
+    if (sub.ok && typeof sub.value === "number") {
+      scored.push({ group: g, score: sub.value });
     }
-  } else {
-    for (const g of tiedGroups) groups.push({ group: g, score: null });
   }
-  return { value: tiedGroups, tied: true, groups };
+  if (scored.length === 0) return null;
+
+  // Ensure deterministic sort by score in the requested direction
+  scored.sort((a, b) => (order === "bottom" ? a.score - b.score : b.score - a.score));
+
+  const cutIdx = Math.min(limit - 1, scored.length - 1);
+  const cutoffScore = scored[cutIdx].score;
+  const leaders = scored.filter((x) => (order === "bottom" ? x.score < cutoffScore : x.score > cutoffScore));
+  const allTiedAtCutoff = scored.filter((x) => x.score === cutoffScore);
+
+  const MAX_TIED_RETURNED = 200;
+  const truncated = allTiedAtCutoff.length > MAX_TIED_RETURNED;
+  const tiedSlice = allTiedAtCutoff.slice(0, MAX_TIED_RETURNED);
+
+  return {
+    leaders,
+    tied_at_cutoff: tiedSlice.map((x) => x.group),
+    tied_at_cutoff_count: allTiedAtCutoff.length,
+    cutoff_score: cutoffScore,
+    tied_at_position: limit,
+    groups: [...leaders, ...tiedSlice],
+    truncated,
+  };
 }
 
 /** Evaluates jdogo_ctx (unified) or any of the 7 individual virtual JDogo MCP tools deterministically. */
@@ -782,13 +823,19 @@ export function executeVirtualTool(
             handle,
             version: snap.version,
             expr,
-            value: tie.value,
+            value: tie.groups.map((g) => g.group),
+            leaders: tie.leaders,
             tied: true,
+            tied_at_position: tie.tied_at_position,
+            cutoff_score: tie.cutoff_score,
+            tied_at_cutoff: tie.tied_at_cutoff,
+            tied_at_cutoff_count: tie.tied_at_cutoff_count,
             groups: tie.groups,
+            ...(tie.truncated ? { truncated: true } : {}),
             total_rows: snap.rows.length,
-            verified: "passed",
+            verified: "not checked: group-by-tie",
           }),
-          verified: true,
+          verified: false,
         };
       }
     }

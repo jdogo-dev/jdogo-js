@@ -260,9 +260,42 @@ function respMsg(id, text) {
   assert.ok(!tieRes.result.isError, `group-by tie should not error: ${tieRes.result.content[0].text}`);
   const tiePayload = JSON.parse(tieRes.result.content[0].text);
   assert.strictEqual(tiePayload.tied, true);
+  assert.strictEqual(tiePayload.verified, "not checked: group-by-tie");
   assert.deepStrictEqual(tiePayload.value.sort(), ["EU", "US"]);
   assert.strictEqual(tiePayload.groups.find((g) => g.group === "US").score, 100);
   assert.strictEqual(tiePayload.groups.find((g) => g.group === "EU").score, 100);
+
+  // 7c. Regression test for sec_top_failed_ip: top 5 with 3 strict leaders (107, 104, 94) + 82 tied at count 1
+  const secRows = [];
+  for (let i = 0; i < 107; i++) secRows.push({ ip: "198.51.100.23", action: "login", result: "failure" });
+  for (let i = 0; i < 104; i++) secRows.push({ ip: "203.0.113.77", action: "login", result: "failure" });
+  for (let i = 0; i < 94; i++) secRows.push({ ip: "192.0.2.144", action: "login", result: "failure" });
+  for (let i = 1; i <= 82; i++) secRows.push({ ip: `10.0.0.${i}`, action: "login", result: "failure" });
+  secRows.push({ ip: "10.9.9.9", action: "login", result: "success" }); // filtered out
+  const secRaw = JSON.stringify(secRows);
+  const { entry: secEntry } = st.context.put("list_logs", "ksec", secRows, secRows, undefined, secRaw, countTokens(secRaw));
+  const secRes = JSON.parse(interceptClientLine(st, callMsg(74, "jdogo_ctx", {
+    op: "query",
+    handle: secEntry.handle,
+    expr: 'top 5 group by ip with count where action = "login" and result = "failure"',
+  })));
+  assert.ok(!secRes.result.isError, secRes.result.content[0].text);
+  const secPayload = JSON.parse(secRes.result.content[0].text);
+  assert.strictEqual(secPayload.tied, true);
+  assert.strictEqual(secPayload.tied_at_position, 5);
+  assert.strictEqual(secPayload.cutoff_score, 1);
+  assert.strictEqual(secPayload.tied_at_cutoff_count, 82);
+  assert.strictEqual(secPayload.verified, "not checked: group-by-tie");
+  // Strict top 3 leaders MUST be preserved in exact descending order!
+  assert.deepStrictEqual(secPayload.leaders, [
+    { group: "198.51.100.23", score: 107 },
+    { group: "203.0.113.77", score: 104 },
+    { group: "192.0.2.144", score: 94 },
+  ]);
+  assert.strictEqual(secPayload.groups.length, 85); // 3 leaders + 82 tied at cutoff
+  assert.strictEqual(secPayload.value[0], "198.51.100.23");
+  assert.strictEqual(secPayload.value[1], "203.0.113.77");
+  assert.strictEqual(secPayload.value[2], "192.0.2.144");
 
   // Missing 'with' in 'top 2 group by region sum(amount)'
   assert.strictEqual(
