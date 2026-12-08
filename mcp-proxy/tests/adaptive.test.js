@@ -1,0 +1,274 @@
+// Tests for JDogo 4.0 RC Adaptive AI Context Runtime in @jdogo/mcp-proxy:
+// - Phase 1 & 4: Opaque high-entropy handles (ctx_<16-hex>), immutable version snapshots,
+//   disk persistence & session isolation, all 7 virtual deterministic tools
+//   (jdogo_describe, jdogo_query, jdogo_slice, jdogo_lookup, jdogo_snapshot, jdogo_diff, jdogo_release).
+// - Phase 2: Cross-turn Delta Sync (UNCHANGED + typed +added/~changed/-removed patches) + Insights telemetry.
+// - Phase 9: MCP outputSchema protection & tools/list pagination safety.
+"use strict";
+
+const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const {
+  ProxyState,
+  defaultConfig,
+  trackClientLine,
+  interceptClientLine,
+  rewriteServerLine,
+  VIRTUAL_TOOL_NAMES,
+} = require("../dist/proxy");
+const { ContextStore, detectIdField, normalizeQueryExpr } = require("../dist/context");
+const { parseArgs, report, insightsSummary } = require("../dist/cli");
+const { countTokens } = require("../dist/tokens");
+
+function makeOrders(count, mutate) {
+  const regions = ["US", "EU", "APAC", "LATAM"];
+  const statuses = ["paid", "pending", "refunded"];
+  const rows = [];
+  for (let i = 1; i <= count; i++) {
+    rows.push({
+      id: `ORD-${String(i).padStart(4, "0")}`,
+      customer: `Customer ${i}`,
+      region: regions[i % regions.length],
+      status: statuses[i % statuses.length],
+      amount: (i * 17) % 500 + 10,
+      items: (i % 5) + 1,
+    });
+  }
+  return mutate ? mutate(rows) : rows;
+}
+
+function callMsg(id, name, args = {}) {
+  return JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+}
+
+function respMsg(id, text) {
+  return JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
+}
+
+// 1. CLI parsing for --adaptive, --context-dir, and 4.0 RC flags
+{
+  const p = parseArgs(["--adaptive", "--report", "--context-dir", "/tmp/jdogo-ctx", "--price-per-m", "5", "--", "node", "srv.js"]);
+  assert.ok(p, "parseArgs should accept --adaptive");
+  assert.strictEqual(p.config.lazyThresholdTokens, 4000);
+  assert.strictEqual(p.config.deltaSync, true);
+  assert.strictEqual(p.config.contextDir, "/tmp/jdogo-ctx");
+  assert.strictEqual(p.config.pricePerMillionTokens, 5);
+  assert.strictEqual(p.report, true);
+}
+
+// 2. initialize + tools/list pagination + outputSchema tracking
+{
+  const st = new ProxyState(defaultConfig({ lazyThresholdTokens: 1500, deltaSync: true, minChars: 100 }));
+  trackClientLine(st, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }));
+  const initOut = JSON.parse(rewriteServerLine(st, JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-03-26" } })));
+  assert.ok(initOut.result.instructions.includes("jdogo_ctx"));
+  assert.ok(initOut.result.instructions.includes("Delta Sync"));
+
+  // Page 1 (has nextCursor): must NOT inject virtual tools yet, but MUST record outputSchema tools
+  trackClientLine(st, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }));
+  const page1 = JSON.parse(rewriteServerLine(st, JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    result: {
+      tools: [
+        { name: "strict_orders", description: "Strict schema", inputSchema: { type: "object" }, outputSchema: { type: "object" } },
+      ],
+      nextCursor: "page2",
+    },
+  })));
+  assert.strictEqual(page1.result.tools.length, 1, "paginated tools/list page 1 should not inject virtual tools");
+  assert.ok(st.schemaProtectedTools.has("strict_orders"), "outputSchema tool must be recorded as schema-protected");
+
+  // Page 2 (final page, no nextCursor): MUST inject the single unified jdogo_ctx tool (<260 tokens)
+  trackClientLine(st, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: { cursor: "page2" } }));
+  const page2 = JSON.parse(rewriteServerLine(st, JSON.stringify({
+    jsonrpc: "2.0",
+    id: 3,
+    result: { tools: [{ name: "list_orders", description: "List orders", inputSchema: { type: "object" } }] },
+  })));
+  const names = new Set(page2.result.tools.map((t) => t.name));
+  assert.ok(names.has("jdogo_ctx"), "tools/list final page should inject unified jdogo_ctx tool");
+  assert.strictEqual(page2.result.tools.length, 2, "only 1 virtual tool schema should be added to keep overhead minimal");
+  const vtTokens = countTokens(JSON.stringify(page2.result.tools[1]));
+  assert.ok(vtTokens < 300, `unified jdogo_ctx schema should be <300 tokens, got ${vtTokens}`);
+  assert.ok(page2.result.tools[1].description.includes("count distinct(col)"), "jdogo_ctx should document count distinct(col)");
+
+  // Calling schema-protected tool must NEVER produce a lazy_handle
+  const bigOrders = JSON.stringify(makeOrders(200));
+  trackClientLine(st, callMsg(4, "strict_orders", {}));
+  const strictOut = JSON.parse(rewriteServerLine(st, respMsg(4, bigOrders)));
+  assert.notStrictEqual(strictOut.result.content[0]._meta?.jdogo?.route, "lazy_handle");
+  assert.strictEqual(st.routes.schemaProtectedPassthrough, 1);
+}
+
+// 3. Opaque handles + all 7 virtual tools + versioned history + Delta Sync + Insights
+{
+  const st = new ProxyState(defaultConfig({ lazyThresholdTokens: 1500, lazyMinRows: 20, deltaSync: true, minChars: 100 }));
+  const orders = makeOrders(200);
+  const rawJson = JSON.stringify(orders);
+  const rawTokens = countTokens(rawJson);
+
+  trackClientLine(st, callMsg(10, "list_orders", { page: 1 }));
+  const out = JSON.parse(rewriteServerLine(st, respMsg(10, rawJson)));
+  const block = out.result.content[0];
+  const handle = block._meta.jdogo.handle;
+  assert.match(handle, /^ctx_[a-f0-9]{16}$/, `handle must be opaque high-entropy hex, got ${handle}`);
+  assert.strictEqual(block._meta.jdogo.route, "lazy_handle");
+  const pctSaved = ((rawTokens - countTokens(block.text)) / rawTokens) * 100;
+  assert.ok(pctSaved > 90, `expected >90% saved, got ${pctSaved.toFixed(1)}%`);
+
+  // 3a. Unified jdogo_ctx(op="describe")
+  const desc = JSON.parse(JSON.parse(interceptClientLine(st, callMsg(101, "jdogo_ctx", { op: "describe", handle }))).result.content[0].text);
+  assert.strictEqual(desc.protocol, "jcp/1.0");
+  assert.strictEqual(desc.version, 1);
+  assert.strictEqual(desc.recordCount, 200);
+  assert.strictEqual(desc.idField, "id");
+
+  // 3b. Unified jdogo_ctx(op="query") + legacy jdogo_query backwards compatibility
+  const expectedPaidSum = orders.filter((o) => o.status === "paid").reduce((a, b) => a + b.amount, 0);
+  const qPayload = JSON.parse(JSON.parse(interceptClientLine(st, callMsg(11, "jdogo_ctx", {
+    op: "query",
+    handle,
+    expr: 'sum(amount) where status = "paid"',
+  }))).result.content[0].text);
+  assert.strictEqual(qPayload.value, expectedPaidSum);
+  assert.strictEqual(qPayload.verified, "passed");
+
+  // 3c. jdogo_slice + jdogo_lookup
+  const sReply = JSON.parse(interceptClientLine(st, callMsg(13, "jdogo_slice", { handle, offset: 10, limit: 3, fields: ["id", "amount"] })));
+  assert.ok(sReply.result.content[0].text.includes("ORD-0011"));
+  const lReply = JSON.parse(interceptClientLine(st, callMsg(14, "jdogo_lookup", { handle, field: "id", value: "ORD-0042" })));
+  assert.ok(lReply.result.content[0].text.includes("showing 1 of 1 match(es)"));
+
+  // 4. Delta Sync: UNCHANGED then PATCH (v1 -> v2)
+  trackClientLine(st, callMsg(16, "list_orders", { page: 1 }));
+  const unchangedOut = JSON.parse(rewriteServerLine(st, respMsg(16, rawJson)));
+  assert.strictEqual(unchangedOut.result.content[0]._meta.jdogo.route, "delta_unchanged");
+
+  const mutated = makeOrders(200, (rows) => {
+    const next = rows.filter((r) => r.id !== "ORD-0005");
+    next[0] = { ...next[0], status: "paid", amount: 999 };
+    next[1] = { ...next[1], amount: 888 };
+    next.push({ id: "ORD-0201", customer: "Customer 201", region: "US", status: "paid", amount: 777, items: 2 });
+    return next;
+  });
+  trackClientLine(st, callMsg(17, "list_orders", { page: 1 }));
+  const patchOut = JSON.parse(rewriteServerLine(st, respMsg(17, JSON.stringify(mutated))));
+  assert.strictEqual(patchOut.result.content[0]._meta.jdogo.route, "delta_patch");
+  assert.ok(patchOut.result.content[0].text.includes("+1 added, ~2 changed, -1 removed"));
+
+  // 4a. Immutable versioned query: v1 still returns original paid sum, v2 returns updated paid sum!
+  const qV1 = JSON.parse(JSON.parse(interceptClientLine(st, callMsg(18, "jdogo_query", {
+    handle, version: 1, expr: 'sum(amount) where status = "paid"',
+  }))).result.content[0].text);
+  assert.strictEqual(qV1.version, 1);
+  assert.strictEqual(qV1.value, expectedPaidSum);
+
+  const qV2 = JSON.parse(JSON.parse(interceptClientLine(st, callMsg(19, "jdogo_query", {
+    handle, expr: 'sum(amount) where status = "paid"',
+  }))).result.content[0].text);
+  assert.strictEqual(qV2.version, 2);
+  assert.notStrictEqual(qV2.value, expectedPaidSum);
+
+  // 4b. jdogo_diff replay (v1 -> v2)
+  const diffReply = JSON.parse(interceptClientLine(st, callMsg(20, "jdogo_diff", { handle, fromVersion: 1, toVersion: 2 })));
+  assert.ok(!diffReply.result.isError);
+  assert.ok(diffReply.result.content[0].text.includes("+1 added, ~2 changed, -1 removed"));
+
+  // 4c. jdogo_snapshot recovery
+  const snapReply = JSON.parse(interceptClientLine(st, callMsg(21, "jdogo_snapshot", { handle, version: 2, format: "json", maxRows: 5 })));
+  assert.ok(!snapReply.result.isError);
+  assert.ok(snapReply.result.content[0].text.includes("5 of 200 rows"));
+
+  // 4d. jdogo_release frees handle
+  const relReply = JSON.parse(JSON.parse(interceptClientLine(st, callMsg(22, "jdogo_release", { handle }))).result.content[0].text);
+  assert.strictEqual(relReply.released, true);
+  const afterRel = JSON.parse(interceptClientLine(st, callMsg(23, "jdogo_describe", { handle })));
+  assert.strictEqual(afterRel.result.isError, true);
+
+  // 5. Insights telemetry
+  const rep = report(st);
+  assert.ok(rep.includes("Adaptive routes:"));
+  const summary = insightsSummary(st);
+  assert.strictEqual(summary.routes.lazy_handle, 1);
+  assert.strictEqual(summary.routes.delta_unchanged, 1);
+  assert.strictEqual(summary.routes.delta_patch, 1);
+  assert.ok(summary.totals.savedPct > 95);
+}
+
+// 6. Disk persistence + session isolation
+{
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "jdogo-ctx-test-"));
+  try {
+    const rows = makeOrders(30);
+    const raw = JSON.stringify(rows);
+    const storeA = new ContextStore({ sessionId: "sess_alpha", persistDir: tmpDir });
+    const { entry } = storeA.put("list_orders", "k1", rows, rows, undefined, raw, countTokens(raw));
+
+    // Same sessionId after restart loads persisted handle
+    const storeARestart = new ContextStore({ sessionId: "sess_alpha", persistDir: tmpDir });
+    const reloaded = storeARestart.get(entry.handle);
+    assert.ok(reloaded, "same session should reload persisted handle after restart");
+    assert.strictEqual(reloaded.rows.length, 30);
+
+    // Different sessionId MUST NOT access storeA's persisted handle
+    const storeB = new ContextStore({ sessionId: "sess_beta", persistDir: tmpDir });
+    assert.strictEqual(storeB.get(entry.handle), undefined, "cross-session handle access must be denied");
+
+    // Release cleans up disk file
+    assert.strictEqual(storeARestart.release(entry.handle), true);
+    assert.strictEqual(fs.existsSync(path.join(tmpDir, `${entry.handle}.json`)), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+// 7. Round-2 ablation fixes: sku over name, flexible query word orders, count distinct, and group-by ties
+{
+  // 7a. sku preferred over name even when both are unique
+  const catalog = [
+    { name: "Alpha", sku: "SKU-001", region: "US", amount: 100 },
+    { name: "Beta", sku: "SKU-002", region: "EU", amount: 100 },
+    { name: "Gamma", sku: "SKU-003", region: "APAC", amount: 50 },
+  ];
+  assert.strictEqual(detectIdField(catalog), "sku", "sku must be preferred over name");
+
+  // 7b. Flexible query normalization + group-by tie returns valid tied result instead of error
+  const st = new ProxyState(defaultConfig({ lazyThresholdTokens: 10, lazyMinRows: 1, deltaSync: true, minChars: 10 }));
+  const raw = JSON.stringify(catalog);
+  const { entry } = st.context.put("list_catalog", "k", catalog, catalog, undefined, raw, countTokens(raw));
+  const handle = entry.handle;
+
+  // count(distinct region) -> 3
+  const cd1 = JSON.parse(interceptClientLine(st, callMsg(71, "jdogo_ctx", { op: "query", handle, expr: "count(distinct region)" })));
+  assert.ok(!cd1.result.isError, cd1.result.content[0].text);
+  assert.strictEqual(JSON.parse(cd1.result.content[0].text).value, 3);
+
+  // count_distinct(region) -> 3
+  const cd2 = JSON.parse(interceptClientLine(st, callMsg(72, "jdogo_ctx", { op: "query", handle, expr: "count_distinct(region)" })));
+  assert.ok(!cd2.result.isError, cd2.result.content[0].text);
+  assert.strictEqual(JSON.parse(cd2.result.content[0].text).value, 3);
+
+  // Alternate word order + single quotes + tie between US (100) and EU (100) -> returns tied result, NOT error!
+  const tieRes = JSON.parse(interceptClientLine(st, callMsg(73, "jdogo_ctx", {
+    op: "query",
+    handle,
+    expr: "sum(amount) where region != 'NONE' group by region",
+  })));
+  assert.ok(!tieRes.result.isError, `group-by tie should not error: ${tieRes.result.content[0].text}`);
+  const tiePayload = JSON.parse(tieRes.result.content[0].text);
+  assert.strictEqual(tiePayload.tied, true);
+  assert.deepStrictEqual(tiePayload.value.sort(), ["EU", "US"]);
+  assert.strictEqual(tiePayload.groups.find((g) => g.group === "US").score, 100);
+  assert.strictEqual(tiePayload.groups.find((g) => g.group === "EU").score, 100);
+
+  // Missing 'with' in 'top 2 group by region sum(amount)'
+  assert.strictEqual(
+    normalizeQueryExpr("top 2 group by region sum(amount)"),
+    "top 2 group by region with sum(amount)",
+  );
+}
+
+console.log("✓ JDogo 4.0 RC: opaque handles, unified jdogo_ctx + 7 ops, versioned snapshots, disk persistence, session isolation, MCP outputSchema & pagination guards, and round-2 query/tie/sku fixes all passed");
