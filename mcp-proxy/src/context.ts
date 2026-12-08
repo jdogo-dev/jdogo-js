@@ -579,10 +579,11 @@ export interface VirtualToolResult {
 /**
  * Normalizes common SQL-like / natural LLM query word orders into jdogo/compute's canonical grammar:
  * - count_distinct(col) / count(distinct col) -> count distinct(col)
- * - count(*) / count(col) -> count
+ * - count(*) / count() -> count
  * - single-quoted literals 'foo' -> "foo" and == -> =
- * - "<agg> [where <cond>] group by <col>" -> "group by <col> with <agg> [where <cond>]"
- * - "[top|bottom [N]] group by <col> <agg>" (missing 'with') -> "[top|bottom [N]] group by <col> with <agg>"
+ * - "<agg> by <col> [where <cond>]" or "<agg> [where <cond>] [group] by <col>" -> "group by <col> with <agg> [where <cond>]"
+ * - "[top|bottom [N]] group by <col> [where <cond>]" (no aggregate) -> "[top|bottom [N]] group by <col> with count [where <cond>]"
+ * - "[rank | top [N] | bottom [N]] group by <col> <agg>" (missing 'with') -> "... group by <col> with <agg>"
  */
 export function normalizeQueryExpr(raw: string): string {
   let s = raw.trim().replace(/\s+/g, " ");
@@ -593,11 +594,18 @@ export function normalizeQueryExpr(raw: string): string {
   // count_distinct(col) or count(distinct col) -> count distinct(col)
   s = s.replace(/\bcount_distinct\s*\(\s*([^)]+?)\s*\)/gi, "count distinct($1)");
   s = s.replace(/\bcount\s*\(\s*distinct\s+([^)]+?)\s*\)/gi, "count distinct($1)");
-  // count(*) -> count
-  s = s.replace(/\bcount\s*\(\s*\*\s*\)/gi, "count");
+  // count(*) or count() -> count
+  s = s.replace(/\bcount\s*\(\s*\*?\s*\)/gi, "count");
 
-  // Reorder "<agg> [where <cond>] group by <col>" -> "group by <col> with <agg> [where <cond>]"
-  const aggFirst = /^(count\s+distinct\([^)]+\)|(?:count|sum|avg|min|max|median)\s*\([^)]+\)|count)\s+(?:where\s+(.+?)\s+)?group\s+by\s+([A-Za-z_][A-Za-z0-9_.]*)(?:\s+(having\s+.+))?$/i.exec(s);
+  // Reorder "<agg> [group] by <col> [where <cond>] [having ...]" -> "group by <col> with <agg> [where <cond>] [having ...]"
+  const aggByCol = /^(count\s+distinct\([^)]+\)|(?:count|sum|avg|min|max|median)\s*\([^)]+\)|count)\s+(?:group\s+)?by\s+([A-Za-z_][A-Za-z0-9_.]*)(?:\s+where\s+(.+?))?(?:\s+(having\s+.+))?$/i.exec(s);
+  if (aggByCol) {
+    const [, agg, col, wherePart, havingPart] = aggByCol;
+    s = `group by ${col} with ${agg}` + (wherePart ? ` where ${wherePart}` : "") + (havingPart ? ` ${havingPart}` : "");
+  }
+
+  // Reorder "<agg> [where <cond>] [group] by <col> [having ...]" -> "group by <col> with <agg> [where <cond>] [having ...]"
+  const aggFirst = /^(count\s+distinct\([^)]+\)|(?:count|sum|avg|min|max|median)\s*\([^)]+\)|count)\s+(?:where\s+(.+?)\s+)?(?:group\s+)?by\s+([A-Za-z_][A-Za-z0-9_.]*)(?:\s+(having\s+.+))?$/i.exec(s);
   if (aggFirst) {
     const [, agg, wherePart, col, havingPart] = aggFirst;
     s = `group by ${col} with ${agg}` + (wherePart ? ` where ${wherePart}` : "") + (havingPart ? ` ${havingPart}` : "");
@@ -608,6 +616,13 @@ export function normalizeQueryExpr(raw: string): string {
     /\b(group\s+by\s+[A-Za-z_][A-Za-z0-9_.]*)\s+(?!with\b)(count\s+distinct\(|(?:count|sum|avg|min|max|median)\b)/i,
     "$1 with $2",
   );
+
+  // Default omitted aggregate in "[rank | top [N] | bottom [N]] group by <col> [where <cond>]" -> "... with count [where <cond>]"
+  const noAgg = /^((?:rank\s+|(?:top|bottom)(?:\s+\d+)?\s+)?group\s+by\s+[A-Za-z_][A-Za-z0-9_.]*)(?:\s+(where\s+.+))?$/i.exec(s);
+  if (noAgg) {
+    const [, head, wherePart] = noAgg;
+    s = `${head} with count` + (wherePart ? ` ${wherePart}` : "");
+  }
 
   return s;
 }
@@ -809,14 +824,14 @@ export function executeVirtualTool(
       const normalized = normalizeQueryExpr(rawExpr);
       if (normalized !== rawExpr) {
         const retry = runCompute(normalized, snap.rows, { withRefs: true });
-        if (retry.ok || (retry.error && /tie/i.test(retry.error))) {
+        if (retry.ok || (retry.error && (/tie/i.test(retry.error) || /non-numeric/i.test(retry.error)))) {
           expr = normalized;
           res = retry;
         }
       }
     }
     if (!res.ok && res.error && /tie/i.test(res.error)) {
-      const tie = resolveGroupByTie(expr, res.error, snap.rows);
+      const tie = resolveGroupByTie(normalizeQueryExpr(expr), res.error, snap.rows);
       if (tie) {
         return {
           text: JSON.stringify({
@@ -837,6 +852,40 @@ export function executeVirtualTool(
           }),
           verified: false,
         };
+      }
+    }
+    // Recover gracefully when an aggregate hits dirty non-numeric string values (e.g. "N/A")
+    if (!res.ok && res.error && /non-numeric/i.test(res.error)) {
+      const am = /^(?:avg|sum|min|max|median)\s*\(\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\)/i.exec(expr);
+      if (am) {
+        const col = am[1];
+        let skippedNonNumeric = 0;
+        const cleanedRows = snap.rows.filter((r) => {
+          const v = col.includes(".") ? getDotPath(r, col) : r[col];
+          if (v === null || v === undefined) return true; // runCompute already ignores null/missing
+          if (typeof v === "number" && Number.isFinite(v)) return true;
+          skippedNonNumeric++;
+          return false;
+        });
+        if (skippedNonNumeric > 0 && cleanedRows.length > 0) {
+          const cleanRes = runCompute(expr, cleanedRows, { withRefs: true });
+          if (cleanRes.ok) {
+            const verification = wantVerify ? verifyResult(expr, cleanedRows, cleanRes.value) : "skipped";
+            return {
+              text: JSON.stringify({
+                handle,
+                version: snap.version,
+                expr,
+                value: cleanRes.value,
+                matched_rows: cleanRes.matched_rows ?? cleanedRows.length,
+                skipped_non_numeric: skippedNonNumeric,
+                total_rows: snap.rows.length,
+                verified: verification,
+              }),
+              verified: verification === "passed",
+            };
+          }
+        }
       }
     }
     if (!res.ok) {

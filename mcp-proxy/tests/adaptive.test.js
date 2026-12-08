@@ -297,6 +297,46 @@ function respMsg(id, text) {
   assert.strictEqual(secPayload.value[1], "203.0.113.77");
   assert.strictEqual(secPayload.value[2], "192.0.2.144");
 
+  // 7d. Same top-5 query with count() parentheses -> identical tie resolution
+  const secParen = JSON.parse(interceptClientLine(st, callMsg(75, "jdogo_ctx", {
+    op: "query",
+    handle: secEntry.handle,
+    expr: 'top 5 group by ip with count() where action = "login" and result = "failure"',
+  })));
+  assert.ok(!secParen.result.isError, secParen.result.content[0].text);
+  assert.deepStrictEqual(JSON.parse(secParen.result.content[0].text).leaders, secPayload.leaders);
+
+  // 7e. Omitted aggregate ("group by ip where ...") -> defaults to count
+  const noAggRes = JSON.parse(interceptClientLine(st, callMsg(76, "jdogo_ctx", {
+    op: "query",
+    handle: secEntry.handle,
+    expr: 'group by ip where action = "login" and result = "failure"',
+  })));
+  assert.ok(!noAggRes.result.isError, noAggRes.result.content[0].text);
+  assert.strictEqual(JSON.parse(noAggRes.result.content[0].text).value, "198.51.100.23");
+
+  // 7f. "count() by ip where ..." (missing 'group' before 'by')
+  const byOnlyRes = JSON.parse(interceptClientLine(st, callMsg(77, "jdogo_ctx", {
+    op: "query",
+    handle: secEntry.handle,
+    expr: 'count() by ip where action = "login" and result = "failure"',
+  })));
+  assert.ok(!byOnlyRes.result.isError, byOnlyRes.result.content[0].text);
+  assert.strictEqual(JSON.parse(byOnlyRes.result.content[0].text).value, "198.51.100.23");
+
+  // 7g. avg over dirty "N/A" values -> skips non-numeric strings cleanly and reports skipped_non_numeric
+  const sensorRows = [{ id: 1, temp: 20 }, { id: 2, temp: "N/A" }, { id: 3, temp: null }, { id: 4, temp: 30 }];
+  const { entry: sensorEntry } = st.context.put("sensors", "ksens", sensorRows, sensorRows, undefined, JSON.stringify(sensorRows), 40);
+  const avgRes = JSON.parse(interceptClientLine(st, callMsg(78, "jdogo_ctx", {
+    op: "query",
+    handle: sensorEntry.handle,
+    expr: "avg(temp)",
+  })));
+  assert.ok(!avgRes.result.isError, avgRes.result.content[0].text);
+  const avgPayload = JSON.parse(avgRes.result.content[0].text);
+  assert.strictEqual(avgPayload.value, 25);
+  assert.strictEqual(avgPayload.skipped_non_numeric, 1);
+
   // Missing 'with' in 'top 2 group by region sum(amount)'
   assert.strictEqual(
     normalizeQueryExpr("top 2 group by region sum(amount)"),
