@@ -324,18 +324,25 @@ function respMsg(id, text) {
   assert.ok(!byOnlyRes.result.isError, byOnlyRes.result.content[0].text);
   assert.strictEqual(JSON.parse(byOnlyRes.result.content[0].text).value, "198.51.100.23");
 
-  // 7g. avg over dirty "N/A" values -> skips non-numeric strings cleanly and reports skipped_non_numeric
-  const sensorRows = [{ id: 1, temp: 20 }, { id: 2, temp: "N/A" }, { id: 3, temp: null }, { id: 4, temp: 30 }];
-  const { entry: sensorEntry } = st.context.put("sensors", "ksens", sensorRows, sensorRows, undefined, JSON.stringify(sensorRows), 40);
+  // 7g. avg over dirty "N/A" values -> skips non-numeric strings cleanly and reports skipped_non_numeric (scoped to where clause!)
+  const sensorRows = [
+    { id: 1, zone: "A", temp: 20 },
+    { id: 2, zone: "A", temp: "N/A" },
+    { id: 3, zone: "A", temp: null },
+    { id: 4, zone: "A", temp: 30 },
+    { id: 5, zone: "B", temp: "N/A" },
+    { id: 6, zone: "B", temp: "ERR" },
+  ];
+  const { entry: sensorEntry } = st.context.put("sensors", "ksens", sensorRows, sensorRows, undefined, JSON.stringify(sensorRows), 60);
   const avgRes = JSON.parse(interceptClientLine(st, callMsg(78, "jdogo_ctx", {
     op: "query",
     handle: sensorEntry.handle,
-    expr: "avg(temp)",
+    expr: 'avg(temp) where zone = "A"',
   })));
   assert.ok(!avgRes.result.isError, avgRes.result.content[0].text);
   const avgPayload = JSON.parse(avgRes.result.content[0].text);
   assert.strictEqual(avgPayload.value, 25);
-  assert.strictEqual(avgPayload.skipped_non_numeric, 1);
+  assert.strictEqual(avgPayload.skipped_non_numeric, 1, "skipped_non_numeric must count only filtered zone=A rows (1), not zone=B rows (3)");
 
   // Missing 'with' in 'top 2 group by region sum(amount)'
   assert.strictEqual(

@@ -856,20 +856,29 @@ export function executeVirtualTool(
     }
     // Recover gracefully when an aggregate hits dirty non-numeric string values (e.g. "N/A")
     if (!res.ok && res.error && /non-numeric/i.test(res.error)) {
-      const am = /^(?:avg|sum|min|max|median)\s*\(\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\)/i.exec(expr);
+      const am = /^(?:avg|sum|min|max|median)\s*\(\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\)(?:\s+where\s+(.+))?$/i.exec(expr);
       if (am) {
         const col = am[1];
-        let skippedNonNumeric = 0;
+        const whereClause = am[2];
+        let skippedTable = 0;
         const cleanedRows = snap.rows.filter((r) => {
           const v = col.includes(".") ? getDotPath(r, col) : r[col];
           if (v === null || v === undefined) return true; // runCompute already ignores null/missing
           if (typeof v === "number" && Number.isFinite(v)) return true;
-          skippedNonNumeric++;
+          skippedTable++;
           return false;
         });
-        if (skippedNonNumeric > 0 && cleanedRows.length > 0) {
+        if (skippedTable > 0 && cleanedRows.length > 0) {
           const cleanRes = runCompute(expr, cleanedRows, { withRefs: true });
           if (cleanRes.ok) {
+            let skippedNonNumeric = skippedTable;
+            if (whereClause) {
+              const allMatched = runCompute(`count where ${whereClause}`, snap.rows);
+              const cleanMatched = runCompute(`count where ${whereClause}`, cleanedRows);
+              if (allMatched.ok && cleanMatched.ok && typeof allMatched.value === "number" && typeof cleanMatched.value === "number") {
+                skippedNonNumeric = Math.max(0, allMatched.value - cleanMatched.value);
+              }
+            }
             const verification = wantVerify ? verifyResult(expr, cleanedRows, cleanRes.value) : "skipped";
             return {
               text: JSON.stringify({
