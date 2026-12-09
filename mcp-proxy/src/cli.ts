@@ -8,10 +8,14 @@ import {
   ProxyConfig, ProxyState, defaultConfig, interceptClientMessage, rewriteServerMessage, trackClientMessage,
 } from "./proxy";
 import { DEFAULT_ADAPTIVE_LAZY_THRESHOLD_TOKENS, DEFAULT_LAZY_MIN_ROWS } from "./context";
+import { runInitCli } from "./init";
 import { setEncoding } from "./tokens";
 
 const HELP = `JDogo MCP Optimization Proxy
-Usage: npx @jdogo/mcp-proxy [options] -- <server command> [args...]
+Usage:
+  npx @jdogo/mcp-proxy [options] -- <server command> [args...]
+  npx @jdogo/mcp-proxy init --client <claude-desktop|cursor|codex> [options]
+  npx @jdogo/mcp-proxy unwrap --client <claude-desktop|cursor|codex> [options]
 
 Options:
   --min-chars <N>                Smallest JSON text to consider (default: 2000)
@@ -230,6 +234,10 @@ export function report(st: ProxyState): string {
 }
 
 export function main(args: string[]): void {
+  if (args[0] === "init" || args[0] === "unwrap") {
+    process.exitCode = runInitCli(args[0], args.slice(1));
+    return;
+  }
   const parsed = parseArgs(args);
   if (!parsed) { process.exitCode = 1; return; }
   setEncoding(parsed.config.tokenizer);
