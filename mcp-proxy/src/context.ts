@@ -7,7 +7,7 @@
 //     jdogo_describe, jdogo_query, jdogo_slice, jdogo_lookup, jdogo_snapshot, jdogo_diff, jdogo_release
 // - Cross-Turn Stateful Delta Sync (UNCHANGED / typed +added/~changed/-removed patches)
 import { createHash, randomBytes } from "crypto";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { encode } from "jdogo";
 import { encodeVerbatim } from "jdogo/prompt";
@@ -16,6 +16,7 @@ import { runCompute, verifyResult, schemaCard } from "jdogo/compute";
 export const DEFAULT_LAZY_MIN_ROWS = 20;
 export const DEFAULT_CONTEXT_MAX_ENTRIES = 64;
 export const DEFAULT_CONTEXT_MAX_BYTES = 64 * 1024 * 1024;
+export const DEFAULT_CONTEXT_MAX_DISK_BYTES = 128 * 1024 * 1024;
 export const DEFAULT_CONTEXT_TTL_MILLIS = 30 * 60 * 1000;
 export const DEFAULT_MAX_VERSIONS_PER_HANDLE = 8;
 export const DEFAULT_ADAPTIVE_LAZY_THRESHOLD_TOKENS = 4000;
@@ -223,6 +224,7 @@ function getDotPath(obj: Record<string, unknown>, path: string): unknown {
 export interface ContextStoreOptions {
   maxEntries?: number;
   maxBytes?: number;
+  maxDiskBytes?: number;
   ttlMillis?: number;
   maxVersionsPerHandle?: number;
   sessionId?: string;
@@ -236,6 +238,7 @@ export class ContextStore {
   private totalBytes = 0;
   readonly maxEntries: number;
   readonly maxBytes: number;
+  readonly maxDiskBytes: number;
   readonly ttlMillis: number;
   readonly maxVersionsPerHandle: number;
   readonly sessionId: string;
@@ -245,13 +248,17 @@ export class ContextStore {
   constructor(opts: ContextStoreOptions = {}) {
     this.maxEntries = opts.maxEntries ?? DEFAULT_CONTEXT_MAX_ENTRIES;
     this.maxBytes = opts.maxBytes ?? DEFAULT_CONTEXT_MAX_BYTES;
+    this.maxDiskBytes = opts.maxDiskBytes ?? DEFAULT_CONTEXT_MAX_DISK_BYTES;
     this.ttlMillis = opts.ttlMillis ?? DEFAULT_CONTEXT_TTL_MILLIS;
     this.maxVersionsPerHandle = opts.maxVersionsPerHandle ?? DEFAULT_MAX_VERSIONS_PER_HANDLE;
     this.sessionId = opts.sessionId ?? ("sess_" + randomBytes(6).toString("hex"));
     this.persistDir = opts.persistDir;
     this.clock = opts.clock ?? (() => Date.now());
     if (this.persistDir) {
-      try { mkdirSync(this.persistDir, { recursive: true }); } catch { /* ignore */ }
+      try {
+        mkdirSync(this.persistDir, { recursive: true });
+        this.prunePersistDir();
+      } catch { /* ignore */ }
     }
   }
 
@@ -264,16 +271,58 @@ export class ContextStore {
     return join(this.persistDir, `${handle}.json`);
   }
 
+  /** Cleans stale .tmp files, expired persisted handles, and enforces maxDiskBytes (oldest mtime evicted first). */
+  prunePersistDir(): void {
+    if (!this.persistDir || !existsSync(this.persistDir)) return;
+    try {
+      const now = this.clock();
+      const kept: Array<{ path: string; size: number; mtimeMs: number }> = [];
+      let diskBytes = 0;
+      for (const name of readdirSync(this.persistDir)) {
+        const full = join(this.persistDir, name);
+        if (name.endsWith(".tmp")) {
+          try { unlinkSync(full); } catch { /* ignore */ }
+          continue;
+        }
+        if (!/^ctx_[a-f0-9]{16}\.json$/.test(name)) continue;
+        try {
+          const st = statSync(full);
+          if (now - st.mtimeMs > this.ttlMillis) {
+            unlinkSync(full);
+            continue;
+          }
+          kept.push({ path: full, size: st.size, mtimeMs: st.mtimeMs });
+          diskBytes += st.size;
+        } catch { /* ignore */ }
+      }
+      if (diskBytes > this.maxDiskBytes) {
+        kept.sort((a, b) => a.mtimeMs - b.mtimeMs);
+        for (const f of kept) {
+          if (diskBytes <= this.maxDiskBytes) break;
+          try {
+            unlinkSync(f.path);
+            diskBytes -= f.size;
+          } catch { /* ignore */ }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
   private persistEntry(entry: ContextEntry): void {
     const p = this.persistPath(entry.handle);
     if (!p) return;
+    const tmp = `${p}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     try {
       const serialized = {
         ...entry,
         versions: [...entry.versions.entries()],
       };
-      writeFileSync(p, JSON.stringify(serialized), "utf8");
-    } catch { /* non-fatal persistence failure */ }
+      writeFileSync(tmp, JSON.stringify(serialized), "utf8");
+      renameSync(tmp, p);
+      this.prunePersistDir();
+    } catch {
+      try { if (existsSync(tmp)) unlinkSync(tmp); } catch { /* ignore */ }
+    }
   }
 
   private loadPersisted(handle: string): ContextEntry | undefined {
