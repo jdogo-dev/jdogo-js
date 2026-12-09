@@ -384,12 +384,26 @@ function respMsg(id, text) {
     pagedOut.result.content[0].text.includes("upstream call used limit=200, offset=0"),
     "paged handle must warn that upstream call used limit/offset",
   );
+  // Querying a paged handle must repeat partial: true + paging_args in the query result!
+  const pagedHandle = pagedOut.result.content[0]._meta.jdogo.handle;
+  const pagedQuery = JSON.parse(JSON.parse(interceptClientLine(pagedSt, callMsg(810, "jdogo_ctx", {
+    op: "query", handle: pagedHandle, expr: "count",
+  }))).result.content[0].text);
+  assert.strictEqual(pagedQuery.partial, true);
+  assert.strictEqual(pagedQuery.paging_args, "limit=200, offset=0");
+  assert.ok(pagedQuery.partial_warning.includes("limit=200, offset=0"));
+
   trackClientLine(pagedSt, callMsg(82, "list_orders", {}));
   const fullOut = JSON.parse(rewriteServerLine(pagedSt, respMsg(82, pagedJson)));
   assert.ok(
     !fullOut.result.content[0].text.includes("holds only that page"),
     "unpaged handle must not include page warning",
   );
+  const fullHandle = fullOut.result.content[0]._meta.jdogo.handle;
+  const fullQuery = JSON.parse(JSON.parse(interceptClientLine(pagedSt, callMsg(820, "jdogo_ctx", {
+    op: "query", handle: fullHandle, expr: "count",
+  }))).result.content[0].text);
+  assert.strictEqual(fullQuery.partial, undefined, "unpaged handle query must not set partial");
 
   // 8b. 0-match distinct-values hint when where literal doesn't exist in low-cardinality column
   const typoRes = JSON.parse(interceptClientLine(st, callMsg(83, "jdogo_ctx", {

@@ -456,7 +456,7 @@ export function rewriteServerLine(st: ProxyState, line: string): string {
         const extracted = extractRows(value);
         if (extracted) {
           const { entry, delta } = st.context.put(
-            tool, argsKey, value, extracted.rows, extracted.wrapperKey, original, jsonTokens,
+            tool, argsKey, value, extracted.rows, extracted.wrapperKey, original, jsonTokens, pagedArgs,
           );
           let chosen = false;
           if (st.config.deltaSync && delta) {

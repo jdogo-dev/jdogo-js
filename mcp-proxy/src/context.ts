@@ -35,6 +35,7 @@ export interface VersionSnapshot {
   rawBytes: number;
   jsonTokens: number;
   fingerprint: string;
+  pagedArgs?: string;
   createdAt: number;
 }
 
@@ -50,6 +51,7 @@ export interface ContextEntry {
   rawBytes: number;
   jsonTokens: number;
   fingerprint: string;
+  pagedArgs?: string;
   version: number;
   versions: Map<number, VersionSnapshot>;
   createdAt: number;
@@ -364,6 +366,7 @@ export class ContextStore {
     wrapperKey: string | undefined,
     rawText: string,
     jsonTokens: number,
+    pagedArgs?: string,
   ): { entry: ContextEntry; delta: DeltaDiff | null } {
     this.evictExpired();
     const now = this.clock();
@@ -414,7 +417,7 @@ export class ContextStore {
       versions = new Map();
     }
 
-    versions.set(version, { version, rows, data, rawBytes, jsonTokens, fingerprint, createdAt: now });
+    versions.set(version, { version, rows, data, rawBytes, jsonTokens, fingerprint, pagedArgs, createdAt: now });
     while (versions.size > this.maxVersionsPerHandle) {
       const oldestV = versions.keys().next().value as number;
       versions.delete(oldestV);
@@ -439,6 +442,7 @@ export class ContextStore {
       rawBytes,
       jsonTokens,
       fingerprint,
+      pagedArgs,
       version,
       versions,
       createdAt: prev ? prev.createdAt : now,
@@ -846,6 +850,7 @@ export function executeVirtualTool(
       fingerprint: entry.fingerprint.slice(0, 16),
       jsonTokens: entry.jsonTokens,
       ttlSeconds: Math.round(store.ttlMillis / 1000),
+      ...(entry.pagedArgs ? { partial: true, paging_args: entry.pagedArgs } : {}),
       capabilities: ["describe", "query", "slice", "lookup", "snapshot", "diff", "release"],
       schema: entry.schemaSummary.trim(),
     };
@@ -921,6 +926,13 @@ export function executeVirtualTool(
     const rawExpr = typeof args.expr === "string" ? args.expr.trim() : "";
     if (!rawExpr) return { isError: true, text: `Missing required parameter "expr" for jdogo_query.` };
     const wantVerify = args.verify !== false;
+    const partialFields = snap.pagedArgs
+      ? {
+          partial: true,
+          paging_args: snap.pagedArgs,
+          partial_warning: `Computed over a paged subset (${snap.pagedArgs}), not the full dataset; re-call ${entry.tool || "the tool"} without limit/offset for complete data.`,
+        }
+      : {};
     let expr = rawExpr;
     let res = runCompute(expr, snap.rows, { withRefs: true });
     if (!res.ok) {
@@ -946,6 +958,7 @@ export function executeVirtualTool(
               total_groups: multi.totalGroups,
               total_rows: snap.rows.length,
               verified: "not checked: group-by-multi",
+              ...partialFields,
             }),
             verified: false,
           };
@@ -971,6 +984,7 @@ export function executeVirtualTool(
             ...(tie.truncated ? { truncated: true } : {}),
             total_rows: snap.rows.length,
             verified: "not checked: group-by-tie",
+            ...partialFields,
           }),
           verified: false,
         };
@@ -1012,6 +1026,7 @@ export function executeVirtualTool(
                 skipped_non_numeric: skippedNonNumeric,
                 total_rows: snap.rows.length,
                 verified: verification,
+                ...partialFields,
               }),
               verified: verification === "passed",
             };
@@ -1033,6 +1048,7 @@ export function executeVirtualTool(
       matched_rows: matchedRows,
       total_rows: snap.rows.length,
       verified: verification,
+      ...partialFields,
       ...(zeroHints ? { hint: zeroHints } : {}),
       ...(res.row_refs ? { row_refs: res.row_refs.slice(0, 20), row_refs_total: res.row_refs.length } : {}),
     };
