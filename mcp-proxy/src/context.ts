@@ -524,7 +524,7 @@ function compactFieldTypes(rows: Record<string, unknown>[]): string {
 }
 
 /** Formats an ultra-compact Lazy Context Handle card (~70-110 tokens) — full schemaCard available via jdogo_describe. */
-export function formatLazyHandle(entry: ContextEntry, mode: "readable" | "compact"): string {
+export function formatLazyHandle(entry: ContextEntry, mode: "readable" | "compact", pagedArgs?: string): string {
   const sample = entry.rows.slice(0, 1);
   let sampleEncoded = "";
   try {
@@ -534,12 +534,18 @@ export function formatLazyHandle(entry: ContextEntry, mode: "readable" | "compac
   }
   const wrap = entry.wrapperKey ? ` field=${entry.wrapperKey}` : "";
   const key = entry.idField ? ` key=${entry.idField}` : "";
-  return [
+  const lines = [
     `JDogo Lazy Context Handle: ${entry.handle} (jcp/1.0 v${entry.version} tool=${entry.tool || "?"}${wrap} rows=${entry.rows.length}${key})`,
     `Schema: ${compactFieldTypes(entry.rows)}`,
     `Sample(1/${entry.rows.length}): ${sampleEncoded}`,
-    `Use \`jdogo_ctx\` (handle="${entry.handle}", op=query|lookup|slice|diff|describe|snapshot|release).`,
-  ].join("\n");
+  ];
+  if (pagedArgs) {
+    lines.push(
+      `Note: upstream call used ${pagedArgs}; this handle holds only that page — call ${entry.tool || "the tool"} without limit/offset if you need the full dataset.`,
+    );
+  }
+  lines.push(`Use \`jdogo_ctx\` (handle="${entry.handle}", op=query|lookup|slice|diff|describe|snapshot|release).`);
+  return lines.join("\n");
 }
 
 /** Formats an ultra-compact Delta Sync payload (UNCHANGED ~22 tokens, or typed patch). */
@@ -757,6 +763,40 @@ function resolveGroupByTie(
     groups: [...leaders, ...tiedSlice],
     truncated,
   };
+}
+
+/**
+ * When a query matches 0 rows, checks equality filters (`col = "val"`) in the `where` clause against
+ * the column's actual distinct values (if low-cardinality, <= 15 unique values) so a typo like
+ * `result = "failed"` instead of `"failure"` surfaces the real values instead of silently returning 0.
+ */
+function zeroMatchValueHints(
+  expr: string,
+  rows: Record<string, unknown>[],
+): Record<string, { queried: string; available_values: unknown[] }> | undefined {
+  const wm = /\bwhere\s+(.+)$/i.exec(expr);
+  if (!wm) return undefined;
+  const wherePart = wm[1];
+  const hints: Record<string, { queried: string; available_values: unknown[] }> = {};
+  const re = /\b([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*"([^"]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(wherePart)) !== null) {
+    const col = m[1];
+    const queried = m[2];
+    if (hints[col]) continue;
+    const distinct = new Set<unknown>();
+    let tooMany = false;
+    for (const r of rows) {
+      const v = col.includes(".") ? getDotPath(r, col) : r[col];
+      if (v === undefined || v === null) continue;
+      distinct.add(v);
+      if (distinct.size > 15) { tooMany = true; break; }
+    }
+    if (!tooMany && distinct.size > 0 && !distinct.has(queried)) {
+      hints[col] = { queried, available_values: [...distinct].sort() };
+    }
+  }
+  return Object.keys(hints).length > 0 ? hints : undefined;
 }
 
 /** Evaluates jdogo_ctx (unified) or any of the 7 individual virtual JDogo MCP tools deterministically. */
@@ -983,14 +1023,17 @@ export function executeVirtualTool(
       return { isError: true, text: `jdogo_query error on ${handle} (v${snap.version}): ${res.error ?? "evaluation failed"}` };
     }
     const verification = wantVerify ? verifyResult(expr, snap.rows, res.value) : "skipped";
+    const matchedRows = res.matched_rows ?? snap.rows.length;
+    const zeroHints = (matchedRows === 0 || res.value === 0) ? zeroMatchValueHints(expr, snap.rows) : undefined;
     const payload = {
       handle,
       version: snap.version,
       expr,
       value: res.value,
-      matched_rows: res.matched_rows ?? snap.rows.length,
+      matched_rows: matchedRows,
       total_rows: snap.rows.length,
       verified: verification,
+      ...(zeroHints ? { hint: zeroHints } : {}),
       ...(res.row_refs ? { row_refs: res.row_refs.slice(0, 20), row_refs_total: res.row_refs.length } : {}),
     };
     return { text: JSON.stringify(payload), verified: verification === "passed" };

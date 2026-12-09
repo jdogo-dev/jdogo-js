@@ -78,7 +78,7 @@ export interface ToolStats {
 
 /** Calls waiting for a response and the session counters. The clock is in milliseconds. */
 export class ProxyState {
-  readonly pending = new Map<string, { tool: string; argsKey: string; started: number }>();
+  readonly pending = new Map<string, { tool: string; argsKey: string; pagedArgs?: string; started: number }>();
   readonly tools = new Map<string, ToolStats>();
   /** The ids of initialize requests waiting for their response (rule 5.1); a session has one, so at most 8 are held. */
   readonly initIds = new Set<string>();
@@ -105,7 +105,11 @@ export class ProxyState {
     return this.config.lazyThresholdTokens > 0 || this.config.deltaSync;
   }
 
-  addPending(id: string, tool: string, argsKey = ""): void {
+  get lazyEnabled(): boolean {
+    return this.config.lazyThresholdTokens > 0;
+  }
+
+  addPending(id: string, tool: string, argsKey = "", pagedArgs?: string): void {
     const now = this.clock();
     for (const [k, v] of this.pending) { // oldest first: drop the expired ones
       if (now - v.started <= this.config.pendingTtlMillis) break;
@@ -113,14 +117,14 @@ export class ProxyState {
       this.expiredCalls++;
     }
     this.pending.delete(id); // a reused id counts as the newest request
-    this.pending.set(id, { tool, argsKey, started: now });
+    this.pending.set(id, { tool, argsKey, pagedArgs, started: now });
     while (this.pending.size > this.config.maxPendingCalls) {
       this.pending.delete(this.pending.keys().next().value as string);
       this.droppedCalls++;
     }
   }
 
-  takePendingInfo(id: string): { tool: string; argsKey: string } | null {
+  takePendingInfo(id: string): { tool: string; argsKey: string; pagedArgs?: string } | null {
     const info = this.pending.get(id);
     if (!info) return null;
     this.pending.delete(id);
@@ -128,7 +132,7 @@ export class ProxyState {
       this.expiredCalls++;
       return null;
     }
-    return { tool: info.tool, argsKey: info.argsKey };
+    return { tool: info.tool, argsKey: info.argsKey, pagedArgs: info.pagedArgs };
   }
 
   takePending(id: string): string | null {
@@ -206,6 +210,22 @@ function asBoolean(v: Json | undefined): boolean {
 
 // ------------------------------------------------------------------ client side
 
+const PAGINATION_KEYS = new Set([
+  "limit", "offset", "page", "page_size", "pagesize", "per_page", "perpage",
+  "cursor", "after", "before", "top", "first", "last", "max_results", "maxresults",
+]);
+
+function detectPagedArgs(argsNode: Json): string | undefined {
+  if (!isObject(argsNode)) return undefined;
+  const found: string[] = [];
+  for (const [k, v] of argsNode.members) {
+    if (PAGINATION_KEYS.has(k.toLowerCase()) && v !== null && v !== undefined) {
+      found.push(`${k}=${compact(v)}`);
+    }
+  }
+  return found.length > 0 ? found.join(", ") : undefined;
+}
+
 export function trackClientLine(st: ProxyState, line: string): void {
   if (!line) return;
   const call = line.includes('"tools/call"');
@@ -241,11 +261,15 @@ export function trackClientLine(st: ProxyState, line: string): void {
   const params = get(node, "params");
   const tool = isObject(params) && has(params, "name") ? asText(get(params, "name")) : "";
   let argsKey = "";
+  let pagedArgs: string | undefined;
   if (st.adaptiveEnabled && isObject(params)) {
     const argsNode = get(params, "arguments");
-    if (argsNode !== undefined) argsKey = sha256(compact(argsNode));
+    if (argsNode !== undefined) {
+      argsKey = sha256(compact(argsNode));
+      if (st.lazyEnabled) pagedArgs = detectPagedArgs(argsNode);
+    }
   }
-  st.addPending(id, tool, argsKey);
+  st.addPending(id, tool, argsKey, pagedArgs);
 }
 
 /**
@@ -330,8 +354,9 @@ export function rewriteServerLine(st: ProxyState, line: string): string {
               }
             }
           }
-          // Only inject virtual tools on the last page (no nextCursor) to avoid duplicates during pagination
-          if (!obj.result.nextCursor) {
+          // Only inject virtual tools when lazy handles are enabled (prevents invented-handle errors when lazy is off)
+          // and only on the last page (no nextCursor) to avoid duplicates during pagination.
+          if (st.lazyEnabled && !obj.result.nextCursor) {
             let added = false;
             for (const vt of VIRTUAL_TOOLS) {
               if (!existing.has(vt.name)) {
@@ -349,7 +374,7 @@ export function rewriteServerLine(st: ProxyState, line: string): string {
     }
     const pendingInfo = st.takePendingInfo(id);
     if (pendingInfo === null) return line;
-    const { tool, argsKey } = pendingInfo;
+    const { tool, argsKey, pagedArgs } = pendingInfo;
     const stats = st.stats(tool);
     stats.calls++;
 
@@ -451,7 +476,7 @@ export function rewriteServerLine(st: ProxyState, line: string): string {
             jsonTokens >= st.config.lazyThresholdTokens &&
             extracted.rows.length >= st.config.lazyMinRows
           ) {
-            const lazyText = cand.kept + formatLazyHandle(entry, st.config.mode) + (cand.tail ? "\n" + cand.tail : "");
+            const lazyText = cand.kept + formatLazyHandle(entry, st.config.mode, pagedArgs) + (cand.tail ? "\n" + cand.tail : "");
             const lazyTokens = countTokens(lazyText);
             if (lazyTokens < Math.min(jsonTokens, sentTokens)) {
               replacement = lazyText;
