@@ -373,6 +373,46 @@ function respMsg(id, text) {
     normalizeQueryExpr("top 2 group by region sum(amount)"),
     "top 2 group by region with sum(amount)",
   );
+
+  // 8. Round-3 Haiku UX fixes:
+  // 8a. Paged-call warning when limit/offset was passed to upstream tool
+  const pagedSt = new ProxyState(defaultConfig({ lazyThresholdTokens: 1500, lazyMinRows: 20, deltaSync: true, minChars: 100 }));
+  const pagedJson = JSON.stringify(makeOrders(200));
+  trackClientLine(pagedSt, callMsg(81, "list_orders", { limit: 200, offset: 0 }));
+  const pagedOut = JSON.parse(rewriteServerLine(pagedSt, respMsg(81, pagedJson)));
+  assert.ok(
+    pagedOut.result.content[0].text.includes("upstream call used limit=200, offset=0"),
+    "paged handle must warn that upstream call used limit/offset",
+  );
+  trackClientLine(pagedSt, callMsg(82, "list_orders", {}));
+  const fullOut = JSON.parse(rewriteServerLine(pagedSt, respMsg(82, pagedJson)));
+  assert.ok(
+    !fullOut.result.content[0].text.includes("holds only that page"),
+    "unpaged handle must not include page warning",
+  );
+
+  // 8b. 0-match distinct-values hint when where literal doesn't exist in low-cardinality column
+  const typoRes = JSON.parse(interceptClientLine(st, callMsg(83, "jdogo_ctx", {
+    op: "query",
+    handle: secEntry.handle,
+    expr: 'count where result = "failed"',
+  })));
+  assert.ok(!typoRes.result.isError);
+  const typoPayload = JSON.parse(typoRes.result.content[0].text);
+  assert.strictEqual(typoPayload.value, 0);
+  assert.deepStrictEqual(typoPayload.hint, {
+    result: { queried: "failed", available_values: ["failure", "success"] },
+  });
+
+  // 8c. Do NOT inject jdogo_ctx into tools/list when lazy handles are off (lazyThresholdTokens=0, deltaSync=true)
+  const noLazySt = new ProxyState(defaultConfig({ lazyThresholdTokens: 0, deltaSync: true }));
+  trackClientLine(noLazySt, JSON.stringify({ jsonrpc: "2.0", id: 84, method: "tools/list", params: {} }));
+  const noLazyList = JSON.parse(rewriteServerLine(noLazySt, JSON.stringify({
+    jsonrpc: "2.0",
+    id: 84,
+    result: { tools: [{ name: "list_orders", description: "List orders", inputSchema: { type: "object" } }] },
+  })));
+  assert.strictEqual(noLazyList.result.tools.length, 1, "jdogo_ctx must not be injected when lazy handles are off");
 }
 
 console.log("✓ JDogo 4.0 RC: opaque handles, unified jdogo_ctx + 7 ops, versioned snapshots, disk persistence, session isolation, MCP outputSchema & pagination guards, and round-2 query/tie/sku fixes all passed");
