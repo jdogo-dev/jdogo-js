@@ -120,5 +120,9 @@ jobs:
           if npm view "@jdogo/mcp-proxy@$VERSION" version >/dev/null 2>&1; then
             echo "@jdogo/mcp-proxy@$VERSION is already on npm; nothing to publish."
           else
-            npm publish --access public
+            # A prerelease (4.0.0-rc.1) goes out under the "next" tag, so `latest` keeps pointing at the last release.
+            case "$VERSION" in
+              *-*) npm publish --access public --tag next ;;
+              *) npm publish --access public ;;
+            esac
           fi
