@@ -9,6 +9,12 @@ Spec 2.3.2. No output changes: every document is written with the same bytes as 
 - **Readable instruction wording** (the same text in Python, TypeScript and Java): the sentence that tells a model how to read a readable or `auto` table names nested columns by their full path (`customer.name`), explains list notes outer list first, and says the table holds every row. The encoded data does not change; prompts that include the instruction do.
 - Tests run the shared vectors of spec commit `89e5317` (6 new API cases).
 
+## @jdogo/mcp-proxy 4.0.0 - 2026-12-22
+
+The first 4.0 release, published under the npm tag `latest`. The code is 4.0.0-rc.2 unchanged; only the version, the README and the `init` fallback spec (`^4.0.0`) differ. Without the new flags the proxy works exactly as 3.2.0. Adaptive mode, `jdogo_ctx`, delta sync, `--context-dir` / `--session-id` / `--context-max-mb` and `init` / `unwrap` are described under 4.0.0-rc.1 and 4.0.0-rc.2 below.
+
+Benchmarked on three local agent CLIs (Codex, Claude Haiku, Gemini), 20 tasks, three repeats per arm: adaptive mode cost 40% to 90% less per correct task than sending the same data as TOON or raw JSON, and tied or beat a JSON version of the same handles and deltas. On Codex and Gemini its only misses were one ambiguously worded task; on Haiku it answered 37 of 40 against 15 to 32 for the other arms.
+
 ## @jdogo/mcp-proxy 4.0.0-rc.2 - 2026-12-22
 
 A second release candidate, published under the npm tag `next`; `latest` stays 3.2.0. The adaptive engine is the same as rc.1 apart from the `maxRows` schema entry.
