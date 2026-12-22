@@ -17,6 +17,10 @@ export const DEFAULT_LAZY_MIN_ROWS = 20;
 export const DEFAULT_CONTEXT_MAX_ENTRIES = 64;
 export const DEFAULT_CONTEXT_MAX_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_CONTEXT_MAX_DISK_BYTES = 128 * 1024 * 1024;
+/** A temp file older than this is left over from a crashed write and may be removed by any proxy sharing the folder. */
+const STALE_TMP_MILLIS = 10 * 60 * 1000;
+/** Session ids given on the command line (--session-id) must be short and file-name safe. */
+export const SESSION_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 export const DEFAULT_CONTEXT_TTL_MILLIS = 30 * 60 * 1000;
 export const DEFAULT_MAX_VERSIONS_PER_HANDLE = 8;
 export const DEFAULT_ADAPTIVE_LAZY_THRESHOLD_TOKENS = 4000;
@@ -120,6 +124,7 @@ export const VIRTUAL_TOOLS = [
         fromVersion: { type: "integer", minimum: 1 },
         toVersion: { type: "integer", minimum: 1 },
         format: { type: "string", enum: ["jdogo", "json"] },
+        maxRows: { type: "integer", minimum: 1, maximum: 2000 },
       },
       required: ["op", "handle"],
     },
@@ -256,7 +261,8 @@ export class ContextStore {
     this.clock = opts.clock ?? (() => Date.now());
     if (this.persistDir) {
       try {
-        mkdirSync(this.persistDir, { recursive: true });
+        // Persisted handles hold tool results: keep the folder and its files private to the user (0700 / 0600).
+        mkdirSync(this.persistDir, { recursive: true, mode: 0o700 });
         this.prunePersistDir();
       } catch { /* ignore */ }
     }
@@ -271,8 +277,12 @@ export class ContextStore {
     return join(this.persistDir, `${handle}.json`);
   }
 
-  /** Cleans stale .tmp files, expired persisted handles, and enforces maxDiskBytes (oldest mtime evicted first). */
-  prunePersistDir(): void {
+  /**
+   * Removes temp files left by crashed writes (only stale ones: another proxy sharing the folder may be writing),
+   * removes expired handles, and enforces maxDiskBytes by evicting the least recently written files first. The file
+   * named by `keep` (the one just written) is never evicted.
+   */
+  prunePersistDir(keep?: string): void {
     if (!this.persistDir || !existsSync(this.persistDir)) return;
     try {
       const now = this.clock();
@@ -281,7 +291,9 @@ export class ContextStore {
       for (const name of readdirSync(this.persistDir)) {
         const full = join(this.persistDir, name);
         if (name.endsWith(".tmp")) {
-          try { unlinkSync(full); } catch { /* ignore */ }
+          try {
+            if (now - statSync(full).mtimeMs > STALE_TMP_MILLIS) unlinkSync(full);
+          } catch { /* ignore */ }
           continue;
         }
         if (!/^ctx_[a-f0-9]{16}\.json$/.test(name)) continue;
@@ -299,6 +311,7 @@ export class ContextStore {
         kept.sort((a, b) => a.mtimeMs - b.mtimeMs);
         for (const f of kept) {
           if (diskBytes <= this.maxDiskBytes) break;
+          if (f.path === keep) continue;
           try {
             unlinkSync(f.path);
             diskBytes -= f.size;
@@ -317,9 +330,15 @@ export class ContextStore {
         ...entry,
         versions: [...entry.versions.entries()],
       };
-      writeFileSync(tmp, JSON.stringify(serialized), "utf8");
+      const text = JSON.stringify(serialized);
+      if (Buffer.byteLength(text, "utf8") > this.maxDiskBytes) {
+        // Larger than the whole disk quota: keep it in memory only (and drop an older copy on disk).
+        try { if (existsSync(p)) unlinkSync(p); } catch { /* ignore */ }
+        return;
+      }
+      writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
       renameSync(tmp, p);
-      this.prunePersistDir();
+      this.prunePersistDir(p);
     } catch {
       try { if (existsSync(tmp)) unlinkSync(tmp); } catch { /* ignore */ }
     }
