@@ -9,13 +9,20 @@ Spec 2.3.2. No output changes: every document is written with the same bytes as 
 - **Readable instruction wording** (the same text in Python, TypeScript and Java): the sentence that tells a model how to read a readable or `auto` table names nested columns by their full path (`customer.name`), explains list notes outer list first, and says the table holds every row. The encoded data does not change; prompts that include the instruction do.
 - Tests run the shared vectors of spec commit `89e5317` (6 new API cases).
 
-## @jdogo/mcp-proxy 4.0.0-rc.1 - unreleased
+## @jdogo/mcp-proxy 4.0.0-rc.2 - unreleased
+
+- **`init` / `unwrap`**: wrap or restore the stdio servers in a Claude Desktop, Cursor or Codex config. Reads Codex TOML exactly (multi-line arrays, comments, `#` inside strings, quoted table names, literal strings and escapes, CRLF), skips with a reason what it cannot read, checks the edited file before writing, writes it atomically through symlinks with the same permissions, and keeps a backup. The wrapped command pins `@jdogo/mcp-proxy@^<this version>`, never the bare `latest` tag.
+- **Fix: `--context-dir` could not reload a handle after a restart** (each process had a new random session). New **`--session-id <id>`**: give the same id to reload persisted handles.
+- **Persisted handles are private** (folder 0700, files 0600), written atomically, limited by **`--context-max-mb`** (default 128): the least recently written files go first, never the one just written, and an entry larger than the limit stays in memory only. Temp files of another proxy sharing the folder are no longer deleted (only ones older than 10 minutes).
+- `jdogo_ctx` lists the `maxRows` argument of `snapshot`.
+
+## @jdogo/mcp-proxy 4.0.0-rc.1 - 2026-12-09
 
 A release candidate, published under the npm tag `next`; `latest` stays 3.2.0. Without the new flags the proxy works exactly as 3.2.0.
 
 - **Adaptive mode** (`--adaptive`, or `--lazy-threshold` / `--lazy-min-rows` / `--delta-sync` on their own): large tabular results become lazy context handles, and repeated calls return `UNCHANGED` or a row patch with earlier versions kept.
 - **`jdogo_ctx`**, one virtual tool for exact operations on a handle: query, lookup, slice, diff, describe, snapshot, release. The query language accepts `count distinct(col)`, aggregate-first and `<agg> by <col>` forms, `group by … where … with …`, multi-column `group by`, returns ties as ties (leaders above a `top N` cut-off kept, never marked verified), and skips non-numeric values in numeric aggregates (`skipped_non_numeric`).
-- **`--context-dir`** persists handles across proxy restarts; **`--insights-json`** and **`--price-per-m`** write a savings summary.
+- **`--context-dir`** writes handles to disk (reloading them after a restart did not work; fixed in rc.2); **`--insights-json`** and **`--price-per-m`** write a savings summary.
 - Row keys prefer `sku` / `id` / `code` / `key` columns over `name`.
 
 ## @jdogo/mcp-proxy 3.2.0 - 2026-12-08
