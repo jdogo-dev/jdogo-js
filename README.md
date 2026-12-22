@@ -26,7 +26,7 @@
   <a href="https://jdogo.dev/playground"><strong>Playground</strong></a> ·
   <a href="https://jdogo.dev/docs/sdk/typescript">TypeScript Docs</a> ·
   <a href="https://jdogo.dev/benchmarks">Benchmarks</a> ·
-  <a href="mcp-proxy/">MCP Proxy</a> ·
+  <a href="https://github.com/jdogo-dev/jdogo-mcp-proxy">MCP Proxy</a> ·
   <a href="https://jdogo.dev/docs/sdks">All 11 Languages</a>
 </p>
 
@@ -71,7 +71,7 @@ Output:
 1003,Alan Turing,shipped,30
 ```
 
-> Using MCP? Put [`@jdogo/mcp-proxy`](mcp-proxy/) in front of any MCP server with one command: `npx -y @jdogo/mcp-proxy -- <server>`
+> Using MCP? Put [`@jdogo/mcp-proxy`](https://github.com/jdogo-dev/jdogo-mcp-proxy) in front of any MCP server with one command: `npx -y @jdogo/mcp-proxy -- <server>`
 
 ---
 

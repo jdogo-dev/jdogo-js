@@ -9,10 +9,9 @@ Spec 2.3.2. No output changes: every document is written with the same bytes as 
 - **Readable instruction wording** (the same text in Python, TypeScript and Java): the sentence that tells a model how to read a readable or `auto` table names nested columns by their full path (`customer.name`), explains list notes outer list first, and says the table holds every row. The encoded data does not change; prompts that include the instruction do.
 - Tests run the shared vectors of spec commit `89e5317` (6 new API cases).
 
-## @jdogo/mcp-proxy Unreleased
+## @jdogo/mcp-proxy moved
 
-- **Group-by results list the group values.** A `group by` query on a handle now returns `groups` (up to 10 leading groups with their exact values, in the asked order) and `total_groups`, next to the answer. Before, it returned only the winning group's name, and in the agent benchmark Codex then fetched the whole 1,500-row table as JSON on every run to check it (about 94,000 tokens per run on one task).
-- **Group-by answers are checked.** Each listed value is recounted by the independent checker. When groups × rows is at most 500,000, every group is recounted and the answer reads `verified: "passed"` only if the recounted leaders are exactly the reported ones; on bigger tables it stays `not checked` and says how many groups were recounted. Before, every group-by answer was `not checked`.
+From 4.0.0 on, `@jdogo/mcp-proxy` has its own repository, [jdogo-dev/jdogo-mcp-proxy](https://github.com/jdogo-dev/jdogo-mcp-proxy), with its history, changelog and releases (tags `vX.Y.Z`). The proxy entries below are kept for reference; the unreleased group-by changes are listed there.
 
 ## @jdogo/mcp-proxy 4.0.0 - 2026-12-22
 
