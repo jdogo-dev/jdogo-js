@@ -9,7 +9,10 @@ Spec 2.3.2. No output changes: every document is written with the same bytes as 
 - **Readable instruction wording** (the same text in Python, TypeScript and Java): the sentence that tells a model how to read a readable or `auto` table names nested columns by their full path (`customer.name`), explains list notes outer list first, and says the table holds every row. The encoded data does not change; prompts that include the instruction do.
 - Tests run the shared vectors of spec commit `89e5317` (6 new API cases).
 
-## @jdogo/mcp-proxy 4.0.0-rc.2 - unreleased
+## @jdogo/mcp-proxy 4.0.0-rc.2 - 2026-12-22
+
+A second release candidate, published under the npm tag `next`; `latest` stays 3.2.0. The adaptive engine is the same as rc.1 apart from the `maxRows` schema entry.
+
 
 - **`init` / `unwrap`**: wrap or restore the stdio servers in a Claude Desktop, Cursor or Codex config. Reads Codex TOML exactly (multi-line arrays, comments, `#` inside strings, quoted table names, literal strings and escapes, CRLF), skips with a reason what it cannot read, checks the edited file before writing, writes it atomically through symlinks with the same permissions, and keeps a backup. The wrapped command pins `@jdogo/mcp-proxy@^<this version>`, never the bare `latest` tag.
 - **Fix: `--context-dir` could not reload a handle after a restart** (each process had a new random session). New **`--session-id <id>`**: give the same id to reload persisted handles.
