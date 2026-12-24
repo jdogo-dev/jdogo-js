@@ -12,6 +12,12 @@ Time columns (spec 2.2, `+t` / `+t3`): faster reading, and the option in the CLI
 - **HTTP helpers:** `jdogoExpressMiddleware({ timeDeltas: true })`, `jdogoResponse(data, { timeDeltas: true })` and `formatJDogoBody(data, "compact", { timeDeltas: true })` (`formatBody` / `httpResponse` / `expressMiddleware` in `jdogo/integrations`). The middleware answers a client that asks for typed text without time columns; `formatJDogoBody` and `jdogoResponse` refuse `timeDeltas` with `mode: "typed"`, as `encode` does. Default off: readers before JDogo 2.3 reject them.
 - New benchmark `bench/time_columns.js` (`npm run build && node bench/time_columns.js`).
 
+Compute fixes from an external review (shared spec cases, 218 in all):
+
+- **Group-by ranks groups by their exact totals.** Group scores for `sum` and `avg` were added in floating point while the totals shown used exact sums, so `top group by team with sum(v)` could name the wrong group: with team A = `100000000000000`, `0.001`, `-100000000000000` and team B = `0.0005` it answered B, though A's total is `0.001`. Scores now come from the exact total and exact mean, and ties are exactly equal scores (no `1e-9` tolerance).
+- **The check recounts decimal sums exactly.** `sum(v) where team = "A"` = `0.001` was a `mismatch` against a floating-point recount of `0`. The check now adds decimals as written (its own code, apart from `sum`) and takes `avg` from that exact total.
+- **`min` and `max` over very many values no longer fail** with "Maximum call stack size exceeded": they loop instead of spreading every value into `Math.min`/`Math.max` (also `describe`).
+
 ## [3.0.3] - 2026-12-24
 
 Fixes in `jdogo/compute`: a wrong total can no longer pass the independent check. Encoding and decoding are unchanged: every document is written with the same bytes as 3.0.2. Only the TypeScript / JavaScript SDK changes in this release.
