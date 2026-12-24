@@ -2,7 +2,9 @@
 
 All notable changes to the TypeScript / JavaScript implementation. The format itself is versioned in [jdogo-spec](https://github.com/jdogo-dev/jdogo-spec).
 
-## [Unreleased]
+## [3.1.0] - 2026-12-24
+
+All 11 JDogo SDKs are released together as 3.1.0, on jdogo-spec `471a217` (218 shared compute cases).
 
 Time columns (spec 2.2, `+t` / `+t3`): faster reading, and the option in the CLI and HTTP helpers. Every document is written with the same bytes as before, and every value reads back the same.
 
