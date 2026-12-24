@@ -2,6 +2,12 @@
 
 All notable changes to the TypeScript / JavaScript implementation. The format itself is versioned in [jdogo-spec](https://github.com/jdogo-dev/jdogo-spec).
 
+## [3.1.1] - 2026-12-25
+
+All 11 JDogo SDKs are released together as 3.1.1, on jdogo-spec `471a217`. The only code change is in jdogo-js (TypeScript / JavaScript).
+
+- **Compute accepts whole numbers past 2^53 as `BigInt`**, the values `decode` returns for them. `sum`, `avg`, `min`, `max`, `median`, `count distinct`, `where` comparisons and group-by used to fail with "Non-numeric value" (3.1.0 had exact sums only for plain numbers). A result past 2^53 comes back as its digits, as sums already did (`"9007199254740995"`), and a number that holds it exactly comes back as a number. A whole-number literal past 2^53 in a query (`where id = 9007199254740993`) stays exact too, so it can match. The independent check recounts `BigInt` values exactly.
+
 ## [3.1.0] - 2026-12-24
 
 All 11 JDogo SDKs are released together as 3.1.0, on jdogo-spec `471a217` (218 shared compute cases).

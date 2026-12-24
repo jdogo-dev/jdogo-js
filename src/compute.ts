@@ -152,6 +152,8 @@ export interface Token {
   pos: number;
   /** NUMBER tokens written with a '.', so "2.0" is not a whole number of groups (as in Python and Java). */
   isFloat?: boolean;
+  /** NUMBER tokens: the literal as written. */
+  text?: string;
 }
 
 const KEYWORDS = new Set([
@@ -246,7 +248,7 @@ export function tokenize(s: string): Token[] {
       if (isNaN(num)) {
         raiseParse(`Invalid number literal '${numStr}' at pos ${start}`);
       }
-      tokens.push({ type: "NUMBER", value: num, pos: start, isFloat: numStr.includes(".") });
+      tokens.push({ type: "NUMBER", value: num, pos: start, isFloat: numStr.includes("."), text: numStr });
     } else if (/[a-zA-Z_]/.test(c)) {
       const start = i;
       while (i < n && /[a-zA-Z0-9_]/.test(s[i])) {
@@ -380,6 +382,8 @@ export class Parser {
     }
     if (tok.type === "NUMBER") {
       this.consume("NUMBER");
+      // a whole number past 2^53 stays exact, as a BigInt, so it can match the BigInt values decode returns
+      if (!tok.isFloat && !Number.isSafeInteger(tok.value) && /^-?\d+$/.test(tok.text ?? "")) return BigInt(tok.text!);
       return tok.value;
     }
     if (tok.type === "TRUE") {
@@ -732,8 +736,9 @@ function compareValues(a: any, op: string, b: any): boolean {
     return false;
   }
 
-  const aIsNum = typeof a === "number";
-  const bIsNum = typeof b === "number";
+  // a whole number past 2^53 arrives as a BigInt (from decode); it compares with numbers by value
+  const aIsNum = typeof a === "number" || typeof a === "bigint";
+  const bIsNum = typeof b === "number" || typeof b === "bigint";
   if (aIsNum !== bIsNum) {
     throw new EvalError(`Type mismatch: cannot compare ${typeof a} with ${typeof b}`);
   }
@@ -757,8 +762,9 @@ function compareValues(a: any, op: string, b: any): boolean {
   }
 
   if (aIsNum && bIsNum) {
-    if (op === "=") return a === b;
-    if (op === "!=") return a !== b;
+    // loose equality compares a BigInt with a number by value
+    if (op === "=") return typeof a === typeof b ? a === b : a == b;
+    if (op === "!=") return typeof a === typeof b ? a !== b : a != b;
     if (op === "<") return a < b;
     if (op === "<=") return a <= b;
     if (op === ">") return a > b;
@@ -989,11 +995,25 @@ function failRes(error: string): ComputeResult {
 export const ROW_REFS_CAP = 1000;
 
 // A loop, not Math.min(...xs): spreading more than about 125,000 values overflows the call stack.
-function minOf(xs: number[]): number { let m = Infinity; for (const x of xs) if (x < m) m = x; return m; }
-function maxOf(xs: number[]): number { let m = -Infinity; for (const x of xs) if (x > m) m = x; return m; }
+function minOf<T extends number | bigint>(xs: T[]): T { let m: any = Infinity; for (const x of xs) if (x < m) m = x; return m; }
+function maxOf<T extends number | bigint>(xs: T[]): T { let m: any = -Infinity; for (const x of xs) if (x > m) m = x; return m; }
+
+/** A number, or a BigInt: decode returns whole numbers past 2^53 as BigInt so no digit is lost. */
+type Num = number | bigint;
+const isNumeric = (v: unknown): v is Num => typeof v === "number" || typeof v === "bigint";
+/** A BigInt result as a number when a number holds it exactly, otherwise its digits (as sums past 2^53 are). */
+function nativeNum(v: Num): number | string {
+  if (typeof v === "number") return v;
+  const n = Number(v);
+  return BigInt(n) === v ? n : v.toString();
+}
+const numOrder = (a: Num, b: Num) => (a < b ? -1 : a > b ? 1 : 0);
+/** The same key for a value whether it came as a number or a BigInt (count distinct). */
+const distinctKey = (v: unknown) => (typeof v === "bigint" ? `number:${nativeNum(v)}` : `${typeof v}:${v}`);
 
 /** A finite number as an exact decimal: digits × 10^-scale, read from its shortest round-trip form. */
-function scaledDecimal(x: number): [bigint, number] | null {
+function scaledDecimal(x: Num): [bigint, number] | null {
+  if (typeof x === "bigint") return [x, 0];
   const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(x));
   if (!m) return null;
   const frac = m[3] ?? "";
@@ -1005,7 +1025,7 @@ function scaledDecimal(x: number): [bigint, number] | null {
 }
 
 /** The exact decimal total of finite numbers as digits × 10^-scale, or null when a value is too small to scale. */
-function scaledTotal(values: number[]): [bigint, number] | null {
+function scaledTotal(values: Num[]): [bigint, number] | null {
   const parts: [bigint, number][] = [];
   let scale = 0;
   for (const x of values) {
@@ -1034,9 +1054,9 @@ function decimalText(total: bigint, scale: number): string {
  * totals past 2^53 stay exact. The result is a number when a number holds it exactly, otherwise its decimal digits
  * as a string (for example "10999999999999989").
  */
-export function exactSum(values: number[]): number | string {
+export function exactSum(values: Num[]): number | string {
   const scaled = scaledTotal(values);
-  if (!scaled) return values.reduce((a, b) => a + b, 0);
+  if (!scaled) return values.reduce<number>((a, b) => a + Number(b), 0);
   const text = decimalText(scaled[0], scaled[1]);
   const n = Number(text);
   if (!Number.isFinite(n)) return text;
@@ -1045,9 +1065,9 @@ export function exactSum(values: number[]): number | string {
 }
 
 /** The mean from the exact total, rounded once to the nearest number. */
-function exactAvg(values: number[]): number {
+function exactAvg(values: Num[]): number {
   const scaled = scaledTotal(values);
-  if (!scaled) return values.reduce((a, b) => a + b, 0) / values.length;
+  if (!scaled) return values.reduce<number>((a, b) => a + Number(b), 0) / values.length;
   const extra = 20;
   const q = (scaled[0] * 10n ** BigInt(extra)) / BigInt(values.length);
   return Number(decimalText(q, scaled[1] + extra));
@@ -1172,15 +1192,8 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
       const uniqueVals = new Set<string>();
       for (const r of matchingRows) {
         const vals = collectAggregateValues(r, aggPath, query.cond);
-        for (let v of vals) {
-          if (v !== null && v !== undefined) {
-            const typeStr = typeof v;
-            let normVal = v;
-            if (typeof v === "number" && Number.isInteger(v)) {
-              normVal = Math.trunc(v);
-            }
-            uniqueVals.add(`${typeStr}:${normVal}`);
-          }
+        for (const v of vals) {
+          if (v !== null && v !== undefined) uniqueVals.add(distinctKey(v));
         }
       }
       return successRes(uniqueVals.size, matchedRows, rowRefs, rowRefsCapped);
@@ -1190,8 +1203,9 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
       const groups = new Map<any, any[]>();
       for (const r of matchingRows) {
         const gVals = getPathValues(r, query.agg.groupPath);
-        for (const gVal of gVals) {
+        for (let gVal of gVals) {
           if (gVal !== null && gVal !== undefined) {
+            if (typeof gVal === "bigint") gVal = nativeNum(gVal); // a result must serialize as JSON
             if (!groups.has(gVal)) {
               groups.set(gVal, []);
             }
@@ -1220,12 +1234,12 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
         if (subAggName === "count") {
           score = gRows.length;
         } else {
-          const vals: number[] = [];
+          const vals: Num[] = [];
           for (const r of gRows) {
             const rowVals = collectAggregateValues(r, subAggPath!, query.cond);
             for (const v of rowVals) {
               if (v !== null && v !== undefined) {
-                if (typeof v !== "number") {
+                if (!isNumeric(v)) {
                   return failRes(`Non-numeric value in ${subAggName}: ${v}`);
                 }
                 vals.push(v);
@@ -1292,7 +1306,7 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
       return failRes(`Aggregate '${aggName}' requires path`);
     }
 
-    const values: number[] = [];
+    const values: Num[] = [];
     const texts: string[] = [];
     for (const r of matchingRows) {
       const vals = collectAggregateValues(r, aggPath, query.cond);
@@ -1302,7 +1316,7 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
             texts.push(v);   // text and ISO timestamps compare as text
             continue;
           }
-          if (typeof v !== "number") {
+          if (!isNumeric(v)) {
             return failRes(`Non-numeric value in ${aggName}: ${v}`);
           }
           values.push(v);
@@ -1315,7 +1329,7 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
       return successRes(pick, matchedRows, rowRefs, rowRefsCapped);
     }
 
-    if (values.some((x) => !Number.isFinite(x))) {
+    if (values.some((x) => typeof x === "number" && !Number.isFinite(x))) {
       return failRes(`Value out of range in ${aggName}: a value is not a finite number`);
     }
     if (aggName === "sum") {
@@ -1329,17 +1343,18 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
     }
     if (aggName === "min") {
       if (values.length === 0) return successRes(null, matchedRows, rowRefs, rowRefsCapped);
-      return successRes(minOf(values), matchedRows, rowRefs, rowRefsCapped);
+      return successRes(nativeNum(minOf(values)), matchedRows, rowRefs, rowRefsCapped);
     }
     if (aggName === "max") {
       if (values.length === 0) return successRes(null, matchedRows, rowRefs, rowRefsCapped);
-      return successRes(maxOf(values), matchedRows, rowRefs, rowRefsCapped);
+      return successRes(nativeNum(maxOf(values)), matchedRows, rowRefs, rowRefsCapped);
     }
     if (aggName === "median") {
       if (values.length === 0) return successRes(null, matchedRows, rowRefs, rowRefsCapped);
-      const ordered = [...values].sort((a, b) => a - b);
+      const ordered = [...values].sort(numOrder);
       const mid = Math.floor(ordered.length / 2);
-      return successRes(ordered.length % 2 ? ordered[mid] : ordered[mid - 1] / 2 + ordered[mid] / 2, matchedRows, rowRefs, rowRefsCapped);
+      const median = ordered.length % 2 ? nativeNum(ordered[mid]) : Number(ordered[mid - 1]) / 2 + Number(ordered[mid]) / 2;
+      return successRes(median, matchedRows, rowRefs, rowRefsCapped);
     }
 
     return failRes(`Unknown aggregate ${aggName}`);
@@ -1517,11 +1532,11 @@ export function generateSchemaCard(data: any): string {
       colType = "boolean";
       const distinct = Array.from(new Set(nonNullVals)).sort();
       desc = `[${distinct.map((v) => (v ? "true" : "false")).join(", ")}]`;
-    } else if (nonNullVals.every((v) => typeof v === "number")) {
+    } else if (nonNullVals.every(isNumeric)) {
       colType = "number";
-      const minV = minOf(nonNullVals as number[]);
-      const maxV = maxOf(nonNullVals as number[]);
-      const seenEx = new Set<number>();
+      const minV = minOf(nonNullVals as Num[]);
+      const maxV = maxOf(nonNullVals as Num[]);
+      const seenEx = new Set<Num>();
       const examples: string[] = [];
       for (const v of nonNullVals) {
         if (!seenEx.has(v)) {
@@ -1653,7 +1668,8 @@ export function parseComputeAnswer(text?: string | null): string | null {
 class NotCheckable extends Error {}
 
 /** A whole number as the decimal it prints as (1e308 is 10^308, not the double's binary value). */
-function wholeAsWritten(v: number): bigint {
+function wholeAsWritten(v: Num): bigint {
+  if (typeof v === "bigint") return v;
   if (Number.isSafeInteger(v)) return BigInt(v);
   const [mantissa, exp = "0"] = String(v).split("e");
   const [int, frac = ""] = mantissa.split(".");
@@ -1663,9 +1679,12 @@ function wholeAsWritten(v: number): bigint {
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number";
+const kind = (v: unknown) => (typeof v === "bigint" ? "number" : typeof v);
+// loose equality compares a BigInt with a number by value
+const sameValue = (a: unknown, b: unknown) => (typeof a === typeof b ? a === b : isNumeric(a) && isNumeric(b) && a == b);
 
 /** The decimal total of values as written, as digits (0.001 + 1e14 - 1e14 is "0.001"); null if one is too small. */
-function decimalTotalAsWritten(nums: number[]): string | null {
+function decimalTotalAsWritten(nums: Num[]): string | null {
   let total = 0n, scale = 0;
   for (const v of nums) {
     const [mantissa, exp = "0"] = String(v).split("e");
@@ -1691,7 +1710,7 @@ function flat(row: any, path: string[] | undefined): any {
   return v === undefined ? null : v;
 }
 
-const sameKind = (a: unknown, b: unknown) => typeof a === typeof b;
+const sameKind = (a: unknown, b: unknown) => kind(a) === kind(b);
 
 function holds(c: Cond, row: any): boolean {
   if (c instanceof And) return holds(c.left, row) && holds(c.right, row);
@@ -1709,7 +1728,7 @@ function holds(c: Cond, row: any): boolean {
     if (v === null) return false;
     for (const t of c.values) {
       if (t !== null && !sameKind(v, t)) throw new NotCheckable("mixed types");
-      if (v === t) return true;
+      if (sameValue(v, t)) return true;
     }
     return false;
   }
@@ -1722,8 +1741,8 @@ function holds(c: Cond, row: any): boolean {
     }
     if (!sameKind(v, t) || (typeof v === "boolean" && c.op !== "=" && c.op !== "!=")) throw new NotCheckable("mixed types");
     switch (c.op) {
-      case "=": return v === t;
-      case "!=": return v !== t;
+      case "=": return sameValue(v, t);
+      case "!=": return !sameValue(v, t);
       case "<": return v < t;
       case "<=": return v <= t;
       case ">": return v > t;
@@ -1746,18 +1765,18 @@ function recompute(q: Query, data: any[]): number | string | null {
   const rows = cond ? data.filter((r) => holds(cond, r)) : data;
   if (agg.name === "count") return rows.length;
   const values = rows.map((r) => flat(r, agg.path)).filter((v) => v !== null);
-  if (agg.name === "count_distinct") return new Set(values.map((v) => `${typeof v}:${v}`)).size;
+  if (agg.name === "count_distinct") return new Set(values.map(distinctKey)).size;
   if ((agg.name === "min" || agg.name === "max") && values.length > 0 && values.every((v) => typeof v === "string")) {
     return values.reduce((a, b) => (agg.name === "min" ? (b < a ? b : a) : (b > a ? b : a)));
   }
-  if (values.some((v) => !isNum(v))) throw new NotCheckable("non-numeric values");
-  const nums = values as number[];
-  if (nums.some((v) => !Number.isFinite(v))) throw new NotCheckable("value out of range");
-  const total = () => nums.reduce((a, b) => a + b, 0);
+  if (values.some((v) => !isNumeric(v))) throw new NotCheckable("non-numeric values");
+  const nums = values as Num[];
+  if (nums.some((v) => typeof v === "number" && !Number.isFinite(v))) throw new NotCheckable("value out of range");
+  const total = () => nums.reduce<number>((a, b) => a + Number(b), 0);
   if (agg.name === "sum") {
     // Whole numbers are recounted exactly with BigInt, so a total past 2^53 cannot agree with a rounded one.
-    if (nums.every((v) => Number.isInteger(v))) {
-      const t = nums.reduce((a, b) => a + wholeAsWritten(b), 0n);
+    if (nums.every((v) => typeof v === "bigint" || Number.isInteger(v))) {
+      const t = nums.reduce<bigint>((a, b) => a + wholeAsWritten(b), 0n);
       const n = Number(t);
       return Number.isFinite(n) && BigInt(n) === t ? n : t.toString();
     }
@@ -1768,13 +1787,13 @@ function recompute(q: Query, data: any[]): number | string | null {
     const exact = decimalTotalAsWritten(nums);
     const n = exact === null ? NaN : Number(exact);
     if (Number.isFinite(n)) return n / nums.length;
-    return nums.reduce((a, b) => a + b / nums.length, 0); // divide first: no overflow
+    return nums.reduce<number>((a, b) => a + Number(b) / nums.length, 0); // divide first: no overflow
   }
-  if (agg.name === "min") return nums.reduce((a, b) => (b < a ? b : a));
-  if (agg.name === "max") return nums.reduce((a, b) => (b > a ? b : a));
+  if (agg.name === "min") return nativeNum(nums.reduce((a, b) => (b < a ? b : a)));
+  if (agg.name === "max") return nativeNum(nums.reduce((a, b) => (b > a ? b : a)));
   if (agg.name === "median") {
-    const s = [...nums].sort((a, b) => a - b), m = Math.floor(s.length / 2);
-    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    const s = [...nums].sort(numOrder), m = Math.floor(s.length / 2);
+    return s.length % 2 ? nativeNum(s[m]) : (Number(s[m - 1]) + Number(s[m])) / 2;
   }
   throw new NotCheckable(agg.name);
 }
@@ -1804,6 +1823,7 @@ export function verifyResult(expr: string, data: unknown, value: unknown): strin
   } catch (e) {
     return `not checked: ${e instanceof NotCheckable ? e.message : (e as Error)?.name ?? "error"}`;
   }
+  if (typeof value === "bigint") value = nativeNum(value);
   if (value !== null && !isNum(value) && typeof value !== "string") return "not checked: non-numeric result";
   return close(value as number | string | null, expected) ? "passed" : `mismatch: compute=${value}, recount=${expected}`;
 }
