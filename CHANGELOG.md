@@ -2,6 +2,16 @@
 
 All notable changes to the TypeScript / JavaScript implementation. The format itself is versioned in [jdogo-spec](https://github.com/jdogo-dev/jdogo-spec).
 
+## [Unreleased]
+
+Time columns (spec 2.2, `+t` / `+t3`): faster reading, and the option in the CLI and HTTP helpers. Every document is written with the same bytes as before, and every value reads back the same.
+
+- **Reading time columns is about 1.8 times as fast** (10,000 rows: about 46–77 ms down to 25–40 ms on a loaded machine, measured interleaved in one process). Each cell went through `BigInt` (parse, add, two 64-bit range checks that rebuilt `2n ** 63n` every time, a `2n ** 53n` check) and a template string with `padStart` for every part. A cell of up to 15 digits is now added as a plain number, which is exact because every valid timestamp is below 2^48; longer cells keep the `BigInt` path, so errors stay the same. The `YYYY-MM-DDT` part is kept while the day stays the same.
+- **`+` difference columns read faster too** (about 1.2–1.3 times): the 64-bit limits are now constants instead of being rebuilt for every cell.
+- **`jdogo compact --time-deltas`** writes UTC timestamp columns as `+t` / `+t3` differences; it is refused with `-m readable` or `-m typed`.
+- **HTTP helpers:** `jdogoExpressMiddleware({ timeDeltas: true })`, `jdogoResponse(data, { timeDeltas: true })` and `formatJDogoBody(data, "compact", { timeDeltas: true })` (`formatBody` / `httpResponse` / `expressMiddleware` in `jdogo/integrations`). The middleware answers a client that asks for typed text without time columns; `formatJDogoBody` and `jdogoResponse` refuse `timeDeltas` with `mode: "typed"`, as `encode` does. Default off: readers before JDogo 2.3 reject them.
+- New benchmark `bench/time_columns.js` (`npm run build && node bench/time_columns.js`).
+
 ## [3.0.3] - 2026-12-24
 
 Fixes in `jdogo/compute`: a wrong total can no longer pass the independent check. Encoding and decoding are unchanged: every document is written with the same bytes as 3.0.2. Only the TypeScript / JavaScript SDK changes in this release.

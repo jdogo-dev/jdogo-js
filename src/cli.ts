@@ -48,12 +48,13 @@ function decodeAny(text: string): unknown {
 
 type CliMode = "compact" | "readable" | "typed" | "doc";
 
-function encodeAs(data: unknown, mode: CliMode): string {
+function encodeAs(data: unknown, mode: CliMode, timeDeltas = false): string {
+  if (timeDeltas && mode !== "compact" && mode !== "doc") throw new Error("--time-deltas works with mode compact only");
   switch (mode) {
     case "readable": return encodeLegibleKeys(data);
     case "typed": return typedEncode(data);
     case "compact":
-    case "doc": return docEncode(data);
+    case "doc": return docEncode(data, { timeDeltas });
     default: throw new Error(`Unknown mode "${mode}". Use compact, readable or typed.`);
   }
 }
@@ -111,10 +112,13 @@ function executeCompact(args: string[]): number {
   let file: string | undefined;
   let out: string | undefined;
   let mode: CliMode = "compact";
+  let timeDeltas = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "-o" || args[i] === "--output") {
       out = args[++i];
+    } else if (args[i] === "--time-deltas") {
+      timeDeltas = true;
     } else if (args[i] === "-r" || args[i] === "--readable") {
       mode = "readable";
     } else if (args[i] === "-m" || args[i] === "--mode") {
@@ -127,7 +131,7 @@ function executeCompact(args: string[]): number {
   const raw = readInput(file);
   const data = parseData(raw);
 
-  const encoded = encodeAs(data, mode);
+  const encoded = encodeAs(data, mode, timeDeltas);
 
   writeOutput(encoded, out);
   return 0;
@@ -326,7 +330,8 @@ function printHelp(): void {
 JDogo CLI: Ultra-compact, LLM-optimized serialization and context management.
 
 Commands:
-  compact     Encode JSON to JDogo (-m compact|readable|typed, -r for readable)
+  compact     Encode JSON to JDogo (-m compact|readable|typed, -r for readable,
+              --time-deltas to write UTC timestamp columns as '+t' / '+t3' differences)
   decode      Decode JDogo string to JSON
   schemacard  Generate a compact JDogo Schema Card from tabular data
   eval        Execute an AST query expression locally over tabular data
