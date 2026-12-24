@@ -51,7 +51,7 @@
     }
   },
   "bin": {
-    "jdogo": "./bin/jdogo.js"
+    "jdogo": "bin/jdogo.js"
   },
   "files": [
     "dist",
