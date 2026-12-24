@@ -11,6 +11,19 @@ const vectors = JSON.parse(fs.readFileSync(vectorsPath, "utf-8"));
 
 assert(vectors.length >= 60, "Must have at least 60 vectors");
 
+/** A number or a digit string as plain decimal digits, as written: 1e308 -> "1" + 308 zeros, 0.30 -> "0.3". */
+function exactText(v) {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(v));
+  assert(m, `not a decimal: ${v}`);
+  let int = m[2], frac = m[3] ?? "";
+  const exp = Number(m[4] ?? 0);
+  if (exp > 0) { const f = frac.padEnd(exp, "0"); int += f.slice(0, exp); frac = f.slice(exp); }
+  else if (exp < 0) { const i = int.padStart(-exp + 1, "0"); frac = i.slice(exp) + frac; int = i.slice(0, exp); }
+  int = int.replace(/^0+(?=\d)/, ""); frac = frac.replace(/0+$/, "");
+  const text = frac ? `${int}.${frac}` : int;
+  return m[1] && text !== "0" ? `-${text}` : text;
+}
+
 let passed = 0;
 for (const v of vectors) {
   const { name, type } = v;
@@ -19,7 +32,10 @@ for (const v of vectors) {
     const res = runCompute(expression, data, { withRefs: !!v.with_refs });
     assert.strictEqual(res.ok, expected.ok, `[${name}] ok mismatch on ${expression}`);
     if (expected.ok) {
-      if (expected.value === null) {
+      if (expected.exact_value !== undefined) {
+        // the result must equal these decimal digits exactly (a number, or digits in a string)
+        assert.strictEqual(exactText(res.value), exactText(expected.exact_value), `[${name}] exact value on ${expression}: got ${res.value}`);
+      } else if (expected.value === null) {
         assert.strictEqual(res.value, null, `[${name}] value mismatch on ${expression}`);
       } else if (typeof expected.value === "number") {
         const diff = Math.abs(res.value - expected.value);
