@@ -988,6 +988,10 @@ function failRes(error: string): ComputeResult {
 
 export const ROW_REFS_CAP = 1000;
 
+// A loop, not Math.min(...xs): spreading more than about 125,000 values overflows the call stack.
+function minOf(xs: number[]): number { let m = Infinity; for (const x of xs) if (x < m) m = x; return m; }
+function maxOf(xs: number[]): number { let m = -Infinity; for (const x of xs) if (x > m) m = x; return m; }
+
 /** A finite number as an exact decimal: digits × 10^-scale, read from its shortest round-trip form. */
 function scaledDecimal(x: number): [bigint, number] | null {
   const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(x));
@@ -1231,9 +1235,9 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
           if (vals.length === 0) {
             score = subAggName === "sum" ? 0 : null;
           } else if (subAggName === "sum") {
-            score = vals.reduce((acc, x) => acc + x, 0);
+            score = Number(exactSum(vals)); // exact total, rounded once: groups rank by the totals they report
           } else if (subAggName === "avg") {
-            score = vals.reduce((acc, x) => acc + x, 0) / vals.length;
+            score = exactAvg(vals);
           }
         }
 
@@ -1254,9 +1258,9 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
       if (g.limit !== undefined && g.limit > 1) {
         const sign = g.order === "top" ? -1 : 1;
         const ordered = [...groupScores].sort((a, b) => (sign * a.score - sign * b.score) || (a.idx - b.idx));
-        if (ordered.length > g.limit && Math.abs(ordered[g.limit - 1].score - ordered[g.limit].score) < 1e-9) {
+        if (ordered.length > g.limit && ordered[g.limit - 1].score === ordered[g.limit].score) {
           const cut = ordered[g.limit - 1].score;
-          const tied = ordered.filter((x) => Math.abs(x.score - cut) < 1e-9).map((x) => String(x.key));
+          const tied = ordered.filter((x) => x.score === cut).map((x) => String(x.key));
           return failRes(`Tie at position ${g.limit} between groups: ${tied.join(", ")}`);
         }
         return successRes(ordered.slice(0, g.limit).map((x) => x.key), matchedRows, rowRefs, rowRefsCapped);
@@ -1273,7 +1277,7 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
       }
 
       const winningScore = groupScores[0].score;
-      const tied = groupScores.filter((g) => Math.abs(g.score - winningScore) < 1e-9);
+      const tied = groupScores.filter((g) => g.score === winningScore);
       if (tied.length > 1) {
         tied.sort((a, b) => a.idx - b.idx);
         const tiedKeysStr = tied.map((g) => String(g.key)).join(", ");
@@ -1325,11 +1329,11 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
     }
     if (aggName === "min") {
       if (values.length === 0) return successRes(null, matchedRows, rowRefs, rowRefsCapped);
-      return successRes(Math.min(...values), matchedRows, rowRefs, rowRefsCapped);
+      return successRes(minOf(values), matchedRows, rowRefs, rowRefsCapped);
     }
     if (aggName === "max") {
       if (values.length === 0) return successRes(null, matchedRows, rowRefs, rowRefsCapped);
-      return successRes(Math.max(...values), matchedRows, rowRefs, rowRefsCapped);
+      return successRes(maxOf(values), matchedRows, rowRefs, rowRefsCapped);
     }
     if (aggName === "median") {
       if (values.length === 0) return successRes(null, matchedRows, rowRefs, rowRefsCapped);
@@ -1444,8 +1448,8 @@ export function generateSchemaCard(data: any): string {
           nullCount++;
         }
       }
-      const minL = lens.length > 0 ? Math.min(...lens) : 0;
-      const maxL = lens.length > 0 ? Math.max(...lens) : 0;
+      const minL = lens.length > 0 ? minOf(lens) : 0;
+      const maxL = lens.length > 0 ? maxOf(lens) : 0;
       let typeStr = `list of ${minL}..${maxL}`;
       if (nullCount > 0) {
         typeStr += `, nulls: ${nullCount}`;
@@ -1515,8 +1519,8 @@ export function generateSchemaCard(data: any): string {
       desc = `[${distinct.map((v) => (v ? "true" : "false")).join(", ")}]`;
     } else if (nonNullVals.every((v) => typeof v === "number")) {
       colType = "number";
-      const minV = Math.min(...nonNullVals);
-      const maxV = Math.max(...nonNullVals);
+      const minV = minOf(nonNullVals as number[]);
+      const maxV = maxOf(nonNullVals as number[]);
       const seenEx = new Set<number>();
       const examples: string[] = [];
       for (const v of nonNullVals) {
@@ -1660,6 +1664,24 @@ function wholeAsWritten(v: number): bigint {
 
 const isNum = (v: unknown): v is number => typeof v === "number";
 
+/** The decimal total of values as written, as digits (0.001 + 1e14 - 1e14 is "0.001"); null if one is too small. */
+function decimalTotalAsWritten(nums: number[]): string | null {
+  let total = 0n, scale = 0;
+  for (const v of nums) {
+    const [mantissa, exp = "0"] = String(v).split("e");
+    const [int, frac = ""] = mantissa.split(".");
+    let digits = int + frac, s = frac.length - Number(exp);
+    if (s < 0) { digits += "0".repeat(-s); s = 0; }
+    if (s > 40) return null;
+    if (s > scale) { total *= 10n ** BigInt(s - scale); scale = s; }
+    total += BigInt(digits) * 10n ** BigInt(scale - s);
+  }
+  const neg = total < 0n;
+  const abs = (neg ? -total : total).toString().padStart(scale + 1, "0");
+  const text = scale ? `${abs.slice(0, -scale)}.${abs.slice(-scale)}`.replace(/0+$/, "").replace(/\.$/, "") : abs;
+  return (neg && /[1-9]/.test(text) ? "-" : "") + text;
+}
+
 function flat(row: any, path: string[] | undefined): any {
   if (!path || path.length !== 1 || row === null || typeof row !== "object" || Array.isArray(row)) {
     throw new NotCheckable("nested path");
@@ -1739,10 +1761,15 @@ function recompute(q: Query, data: any[]): number | string | null {
       const n = Number(t);
       return Number.isFinite(n) && BigInt(n) === t ? n : t.toString();
     }
-    return total();
+    return decimalTotalAsWritten(nums) ?? total();
   }
   if (nums.length === 0) return null;
-  if (agg.name === "avg") return nums.reduce((a, b) => a + b / nums.length, 0); // divide first: no overflow
+  if (agg.name === "avg") {
+    const exact = decimalTotalAsWritten(nums);
+    const n = exact === null ? NaN : Number(exact);
+    if (Number.isFinite(n)) return n / nums.length;
+    return nums.reduce((a, b) => a + b / nums.length, 0); // divide first: no overflow
+  }
   if (agg.name === "min") return nums.reduce((a, b) => (b < a ? b : a));
   if (agg.name === "max") return nums.reduce((a, b) => (b > a ? b : a));
   if (agg.name === "median") {

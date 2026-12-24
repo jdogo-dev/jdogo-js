@@ -82,4 +82,30 @@ const run = (expr, data) => {
   assert.strictEqual(verified, "passed");
 }
 
+// Group-by ranks groups by their exact totals, and the checker recounts decimal sums exactly.
+{
+  const data = [
+    { team: "A", v: 100000000000000 }, { team: "A", v: 0.001 }, { team: "A", v: -100000000000000 }, { team: "B", v: 0.0005 },
+  ];
+  assert.strictEqual(run("top 1 group by team with sum(v)", data).res.value, "A");
+  assert.strictEqual(run("bottom 1 group by team with sum(v)", data).res.value, "B");
+  assert.deepStrictEqual(run("rank group by team with sum(v)", data).res.value, ["A", "B"]);
+  assert.deepStrictEqual(run("top 2 group by team with sum(v)", data).res.value, ["A", "B"]);
+  assert.strictEqual(run("top 1 group by team with avg(v)", data).res.value, "B"); // 0.001/3 < 0.0005
+  const s = run('sum(v) where team = "A"', data);
+  assert.strictEqual(s.res.value, 0.001);
+  assert.strictEqual(s.verified, "passed");
+  const a = run('avg(v) where team = "A"', data);
+  assert.strictEqual(a.verified, "passed");
+  // a wrong decimal total is still caught
+  assert.match(verifyResult('sum(v) where team = "A"', data, 0), /^mismatch/);
+}
+
+// min and max over more values than a call can take as arguments.
+{
+  const many = rows(Array.from({ length: 300000 }, (_, i) => i - 7));
+  assert.strictEqual(run("min(v)", many).res.value, -7);
+  assert.strictEqual(run("max(v)", many).res.value, 299992);
+}
+
 console.log("✓ exact sums: totals past 2^53 exact, decimals as written, out-of-range values fail, checker exact");
