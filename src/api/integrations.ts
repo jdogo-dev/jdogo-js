@@ -13,3 +13,4 @@ export {
   jdogoExpressMiddleware as expressMiddleware,
   jdogoResponse as httpResponse,
 } from "../middleware";
+export type { JDogoBodyOptions as BodyOptions } from "../middleware";

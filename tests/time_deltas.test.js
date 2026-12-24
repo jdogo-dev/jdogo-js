@@ -112,4 +112,59 @@ for (const doc of [
   assert.throws(() => dec(doc), undefined, doc);
 }
 
+// The decoder's fast path (Number arithmetic, a cached day) gives the same text across day, year and leap-day
+// boundaries, before 1970, and at both ends of the range; cells too long for it take the 64-bit path.
+{
+  for (const millis of [false, true]) {
+    const rows = [];
+    let t = new Date(0).setUTCFullYear(1, 0, 1); // 0001-01-01 (Date.UTC reads year 1 as 1901)
+    const steps = [0, 1000, 999000, 86399000, 86400000, 365 * 86400000, 59 * 86400000 + 3600000];
+    for (let i = 0; i < 400; i++) {
+      t += steps[i % steps.length] + (i % 3) * 86400000 * 97;
+      rows.push({ t: iso(t + (millis ? i % 1000 : 0), millis) });
+    }
+    rows.push({ t: millis ? "1969-12-31T23:59:59.999Z" : "1969-12-31T23:59:59Z" });
+    rows.push({ t: millis ? "2024-02-29T23:59:59.999Z" : "2024-02-29T23:59:59Z" });
+    rows.push({ t: millis ? "2024-03-01T00:00:00.000Z" : "2024-03-01T00:00:00Z" });
+    rows.push({ t: millis ? "9999-12-31T23:59:59.999Z" : "9999-12-31T23:59:59Z" });
+    rows.push({ t: millis ? "0001-01-01T00:00:00.000Z" : "0001-01-01T00:00:00Z" });
+    assert.deepStrictEqual(dec(enc(rows)), rows);
+  }
+  assert.deepStrictEqual(dec("@t+t\n0\n0000000000000000086400"), [{ t: "1970-01-01T00:00:00Z" }, { t: "1970-01-02T00:00:00Z" }]);
+  assert.throws(() => dec("@t+t\n253402300799\n1"), /timestamp out of range/);
+  assert.throws(() => dec("@t+t3\n0\n9223372036854775808"), /integer out of range/);
+  assert.throws(() => dec("@t+t3\n0\n9007199254740993"), /timestamp out of range/);
+}
+
+// The CLI flag and the HTTP helpers write the same text as encode(..., { timeDeltas: true }).
+{
+  const { execFileSync } = require("child_process");
+  const fs = require("fs");
+  const os = require("os");
+  const path = require("path");
+  const rows = [{ k: 1, ts: "2026-11-01T08:05:51Z" }, { k: 2, ts: "2026-11-01T08:09:50Z" }];
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "jdogo-td-")), "rows.json");
+  fs.writeFileSync(file, JSON.stringify(rows));
+  const bin = path.join(__dirname, "..", "bin", "jdogo.js");
+  assert.strictEqual(execFileSync(process.execPath, [bin, "compact", file, "--time-deltas"], { encoding: "utf8" }).trim(), enc(rows));
+  assert.ok(!execFileSync(process.execPath, [bin, "compact", file], { encoding: "utf8" }).includes("+t"));
+  assert.throws(() => execFileSync(process.execPath, [bin, "compact", file, "-m", "typed", "--time-deltas"], { stdio: "pipe" }));
+  fs.rmSync(path.dirname(file), { recursive: true });
+
+  assert.strictEqual(jdogo.formatJDogoBody(rows, "compact", { timeDeltas: true }), enc(rows));
+  assert.strictEqual(jdogo.formatJDogoBody(rows), jdogo.encode(rows));
+  assert.throws(() => jdogo.formatJDogoBody(rows, "typed", { timeDeltas: true }), /compact/);
+
+  let sent;
+  const res = { headers: {}, json: null, setHeader(k, v) { this.headers[k] = v; }, send(b) { sent = b; return this; } };
+  res.json = () => {};
+  jdogo.jdogoExpressMiddleware({ timeDeltas: true })({ headers: { accept: "application/jdogo" } }, res, () => {});
+  res.json(rows);
+  assert.strictEqual(sent, enc(rows));
+  const res2 = { ...res, headers: {}, json: () => {} };
+  jdogo.jdogoExpressMiddleware({ timeDeltas: true })({ headers: { accept: "application/jdogo+typed" } }, res2, () => {});
+  res2.json(rows);
+  assert.ok(sent.startsWith("!JDOGO/2") && !sent.includes("+t"), sent);
+}
+
 console.log("Time deltas: all passed");

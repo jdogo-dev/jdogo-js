@@ -34,6 +34,8 @@ interface Field {
   timeUnit?: number; // TIME: 0 = whole seconds ('+t'), 3 = milliseconds ('+t3')
   prev?: bigint | number;
   prevVal?: unknown;
+  timeDay?: number; // TIME, while decoding: the day of the last value and its 'YYYY-MM-DDT' text
+  timeDayText?: string;
   // Copy sizes (spec 2.3.2 rule 8.1): the text as written of the constant, each dictionary entry, the prefix
   // plus suffix, and the cell that a '^' repeats.
   constSize?: number;
@@ -119,6 +121,28 @@ export function formatTimestamp(unit: number, value: number): string | null {
   const [y, mo, d] = civilFromDays(days);
   const out = `${pad(y, 4)}-${pad(mo, 2)}-${pad(d, 2)}T${pad(Math.floor(rem / 3600), 2)}:${pad(Math.floor(rem / 60) % 60, 2)}:${pad(rem % 60, 2)}`;
   return out + (unit === 3 ? `.${pad(millis, 3)}Z` : "Z");
+}
+
+const TWO_DIGITS: string[] = Array.from({ length: 100 }, (_, i) => (i < 10 ? "0" : "") + i);
+const THREE_DIGITS: string[] = Array.from({ length: 1000 }, (_, i) => String(i).padStart(3, "0"));
+
+/**
+ * formatTimestamp for a decoding column: the same text, but the 'YYYY-MM-DDT' part is kept on the field and
+ * reused while the day stays the same, which is the usual case for consecutive rows.
+ */
+function formatTimeCached(f: Field, value: number): string | null {
+  const unit = f.timeUnit ?? 0;
+  const seconds = unit === 0 ? value : Math.floor(value / 1000);
+  if (!(seconds >= TIME_MIN_SECONDS && seconds <= TIME_MAX_SECONDS)) return null;
+  const days = Math.floor(seconds / 86400);
+  if (f.timeDay !== days || f.timeDayText === undefined) {
+    const [y, mo, d] = civilFromDays(days);
+    f.timeDay = days;
+    f.timeDayText = `${pad(y, 4)}-${TWO_DIGITS[mo]}-${TWO_DIGITS[d]}T`;
+  }
+  const rem = seconds - days * 86400;
+  const hms = f.timeDayText + TWO_DIGITS[(rem / 3600) | 0] + ":" + TWO_DIGITS[((rem / 60) | 0) % 60] + ":" + TWO_DIGITS[rem % 60];
+  return unit === 3 ? hms + "." + THREE_DIGITS[value - seconds * 1000] + "Z" : hms + "Z";
 }
 
 /** [unit, values] when every value is a canonical timestamp of the same precision, else null. */
@@ -1478,17 +1502,7 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
     const num = Number(cur);
     return Number.isSafeInteger(num) ? num : cur;
   }
-  if (f.kind === TIME) {
-    const diffTok = parseToken(c, inWrap);
-    const diff = deltaInt(diffTok, c);
-    const prev = f.prev !== undefined ? BigInt(f.prev) : 0n;
-    const cur = addDelta(f.prev === undefined ? undefined : prev, diff, c);
-    // Every valid value is below 2^53, so the Number is exact; anything larger is out of range anyway.
-    const text = cur > -(2n ** 53n) && cur < 2n ** 53n ? formatTimestamp(f.timeUnit ?? 0, Number(cur)) : null;
-    if (text === null) throw c.err("timestamp out of range");
-    f.prev = Number(cur);
-    return text;
-  }
+  if (f.kind === TIME) return parseTimeCell(c, f, inWrap);
   if (!inWrap && c.peek() === "^") {
     let q = c.p + 1;
     while (q < c.s.length && (c.s[q] === " " || c.s[q] === "\t")) q++;
@@ -1513,16 +1527,46 @@ function parseLeaf(c: Cursor, f: Field, inWrap: boolean): unknown {
  * A difference cell: an optional '-' and ASCII digits, as Java reads it. BigInt() also takes '+50', ' 50' and
  * '0x10', which no writer produces.
  */
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
+const SAFE_LO = -(2n ** 53n);
+const SAFE_HI = 2n ** 53n;
+
+/**
+ * One '+t' / '+t3' cell. A valid running value is below 2^48 (milliseconds up to 9999-12-31), so when the cell
+ * has at most 15 digits and the previous value is a valid timestamp, plain Number arithmetic is exact and the
+ * BigInt path (64-bit checks) cannot fail: both give the same value and the same errors. Longer cells take
+ * the BigInt path.
+ */
+function parseTimeCell(c: Cursor, f: Field, inWrap: boolean): string {
+  const diffTok = parseToken(c, inWrap);
+  let cur: number;
+  if (diffTok.length <= 16 && INT_TOKEN_RE.test(diffTok) && (diffTok.length <= 15 || diffTok.charCodeAt(0) === 45)) {
+    cur = (f.prev === undefined ? 0 : (f.prev as number)) + Number(diffTok);
+  } else {
+    const diff = deltaInt(diffTok, c);
+    const big = addDelta(f.prev === undefined ? undefined : BigInt(f.prev), diff, c);
+    if (!(big > SAFE_LO && big < SAFE_HI)) throw c.err("timestamp out of range");
+    cur = Number(big);
+  }
+  const text = formatTimeCached(f, cur);
+  if (text === null) throw c.err("timestamp out of range");
+  f.prev = cur;
+  return text;
+}
+
 /** The running value of a difference column; as Java, outside 64 bits is an error. */
 function addDelta(prev: bigint | undefined, diff: bigint, c: Cursor): bigint {
   const cur = prev === undefined ? diff : prev + diff;
-  const lo = -(2n ** 63n), hi = 2n ** 63n - 1n;
+  const lo = INT64_MIN, hi = INT64_MAX;
   if (diff < lo || diff > hi || cur < lo || cur > hi) throw c.err("integer out of range");
   return cur;
 }
 
+const INT_TOKEN_RE = /^-?[0-9]+$/;
+
 function deltaInt(tok: string, c: Cursor): bigint {
-  if (!/^-?[0-9]+$/.test(tok)) throw c.err(`expected integer, got ${JSON.stringify(tok.slice(0, 40))}`);
+  if (!INT_TOKEN_RE.test(tok)) throw c.err(`expected integer, got ${JSON.stringify(tok.slice(0, 40))}`);
   return BigInt(tok);
 }
 
