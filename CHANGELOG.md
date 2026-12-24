@@ -2,6 +2,16 @@
 
 All notable changes to the TypeScript / JavaScript implementation. The format itself is versioned in [jdogo-spec](https://github.com/jdogo-dev/jdogo-spec).
 
+## [Unreleased]
+
+Fixes in `jdogo/compute`: a wrong total can no longer pass the independent check.
+
+- **Sums are exact.** `sum` adds each value as the decimal it prints as, so integer totals past 2^53 stay exact (eleven times `999999999999999` is `10999999999999989`, not `...988`), and `0.1 + 0.2` is `0.3`. A total that a number cannot hold exactly is returned as its decimal digits in a string; every other total is still a number. `avg` divides the exact total.
+- **The check counts whole numbers with BigInt.** `verifyResult` recounts integer sums exactly, in its own code, so a rounded total is a `mismatch` instead of `passed`. Its `avg` divides each value first, so it cannot overflow.
+- **Out-of-range values fail.** `Infinity`, `-Infinity` and `NaN` in an aggregate now return an error ("Value out of range") instead of `null` or `Infinity`; the check reports them as `not checked: value out of range`.
+- `median` takes the midpoint of two values without overflowing.
+- New test `tests/exact_sums.test.js`. The shared compute vectors all pass unchanged.
+
 ## [3.0.2] - 2026-12-08
 
 Spec 2.3.2. No output changes: every document is written with the same bytes as 3.0.1.
