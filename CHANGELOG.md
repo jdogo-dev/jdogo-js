@@ -2,9 +2,9 @@
 
 All notable changes to the TypeScript / JavaScript implementation. The format itself is versioned in [jdogo-spec](https://github.com/jdogo-dev/jdogo-spec).
 
-## [Unreleased]
+## [3.0.3] - 2026-12-24
 
-Fixes in `jdogo/compute`: a wrong total can no longer pass the independent check.
+Fixes in `jdogo/compute`: a wrong total can no longer pass the independent check. Encoding and decoding are unchanged: every document is written with the same bytes as 3.0.2. Only the TypeScript / JavaScript SDK changes in this release.
 
 - **Sums are exact.** `sum` adds each value as the decimal it prints as, so integer totals past 2^53 stay exact (eleven times `999999999999999` is `10999999999999989`, not `...988`), and `0.1 + 0.2` is `0.3`. A total that a number cannot hold exactly is returned as its decimal digits in a string; every other total is still a number. `avg` divides the exact total.
 - **The check counts whole numbers with BigInt.** `verifyResult` recounts integer sums exactly, in its own code, so a rounded total is a `mismatch` instead of `passed`. Its `avg` divides each value first, so it cannot overflow.
