@@ -19,6 +19,7 @@ Compute fixes from an external review (shared spec cases, 218 in all):
 - **Group-by ranks groups by their exact totals.** Group scores for `sum` and `avg` were added in floating point while the totals shown used exact sums, so `top group by team with sum(v)` could name the wrong group: with team A = `100000000000000`, `0.001`, `-100000000000000` and team B = `0.0005` it answered B, though A's total is `0.001`. Scores now come from the exact total and exact mean, and ties are exactly equal scores (no `1e-9` tolerance).
 - **The check recounts decimal sums exactly.** `sum(v) where team = "A"` = `0.001` was a `mismatch` against a floating-point recount of `0`. The check now adds decimals as written (its own code, apart from `sum`) and takes `avg` from that exact total.
 - **`min` and `max` over very many values no longer fail** with "Maximum call stack size exceeded": they loop instead of spreading every value into `Math.min`/`Math.max` (also `describe`).
+- Packaging: the 1M-row timing check allows 20 s (it guards against a pathological slowdown; a loaded machine took 5 to 6.5 s against the old 5 s limit), and `bin` is written `bin/jdogo.js` so `npm publish` no longer warns that it cleaned the path.
 
 ## [3.0.3] - 2026-12-24
 
