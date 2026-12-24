@@ -988,6 +988,67 @@ function failRes(error: string): ComputeResult {
 
 export const ROW_REFS_CAP = 1000;
 
+/** A finite number as an exact decimal: digits × 10^-scale, read from its shortest round-trip form. */
+function scaledDecimal(x: number): [bigint, number] | null {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(x));
+  if (!m) return null;
+  const frac = m[3] ?? "";
+  let digits = m[2] + frac;
+  let scale = frac.length - Number(m[4] ?? 0);
+  if (scale < 0) { digits += "0".repeat(-scale); scale = 0; }
+  if (scale > 40) return null; // tiny magnitudes: fall back to floating point
+  return [BigInt(m[1] + digits), scale];
+}
+
+/** The exact decimal total of finite numbers as digits × 10^-scale, or null when a value is too small to scale. */
+function scaledTotal(values: number[]): [bigint, number] | null {
+  const parts: [bigint, number][] = [];
+  let scale = 0;
+  for (const x of values) {
+    const p = scaledDecimal(x);
+    if (!p) return null;
+    parts.push(p);
+    if (p[1] > scale) scale = p[1];
+  }
+  let total = 0n;
+  for (const [d, s] of parts) total += d * 10n ** BigInt(scale - s);
+  return [total, scale];
+}
+
+function decimalText(total: bigint, scale: number): string {
+  const neg = total < 0n;
+  let digits = (neg ? -total : total).toString();
+  if (scale > 0) {
+    digits = digits.padStart(scale + 1, "0");
+    digits = `${digits.slice(0, -scale)}.${digits.slice(-scale)}`.replace(/\.?0+$/, "");
+  }
+  return (neg && digits !== "0" ? "-" : "") + digits;
+}
+
+/**
+ * Sum without floating-point drift: each value is added as the decimal it prints as, so 0.1 + 0.2 is 0.3 and integer
+ * totals past 2^53 stay exact. The result is a number when a number holds it exactly, otherwise its decimal digits
+ * as a string (for example "10999999999999989").
+ */
+export function exactSum(values: number[]): number | string {
+  const scaled = scaledTotal(values);
+  if (!scaled) return values.reduce((a, b) => a + b, 0);
+  const text = decimalText(scaled[0], scaled[1]);
+  const n = Number(text);
+  if (!Number.isFinite(n)) return text;
+  if (!text.includes(".")) return BigInt(n) === BigInt(text) ? n : text;
+  return String(n) === text ? n : text;
+}
+
+/** The mean from the exact total, rounded once to the nearest number. */
+function exactAvg(values: number[]): number {
+  const scaled = scaledTotal(values);
+  if (!scaled) return values.reduce((a, b) => a + b, 0) / values.length;
+  const extra = 20;
+  const q = (scaled[0] * 10n ** BigInt(extra)) / BigInt(values.length);
+  return Number(decimalText(q, scaled[1] + extra));
+}
+
 export interface ComputeOptions {
   /** Fill row_refs with the ID (or else index) of up to 1,000 matching rows. Off by default: finding the ID
    *  column costs a pass over the data. */
@@ -1250,13 +1311,16 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
       return successRes(pick, matchedRows, rowRefs, rowRefsCapped);
     }
 
+    if (values.some((x) => !Number.isFinite(x))) {
+      return failRes(`Value out of range in ${aggName}: a value is not a finite number`);
+    }
     if (aggName === "sum") {
-      const sumVal = values.length > 0 ? values.reduce((acc, x) => acc + x, 0) : 0;
-      return successRes(sumVal, matchedRows, rowRefs, rowRefsCapped);
+      return successRes(exactSum(values), matchedRows, rowRefs, rowRefsCapped);
     }
     if (aggName === "avg") {
       if (values.length === 0) return successRes(null, matchedRows, rowRefs, rowRefsCapped);
-      const avgVal = values.reduce((acc, x) => acc + x, 0) / values.length;
+      const avgVal = exactAvg(values);
+      if (!Number.isFinite(avgVal)) return failRes(`Value out of range in avg: the result is not a finite number`);
       return successRes(avgVal, matchedRows, rowRefs, rowRefsCapped);
     }
     if (aggName === "min") {
@@ -1271,7 +1335,7 @@ function evaluateQuery(query: Query, data: any[], withRefs = false): ComputeResu
       if (values.length === 0) return successRes(null, matchedRows, rowRefs, rowRefsCapped);
       const ordered = [...values].sort((a, b) => a - b);
       const mid = Math.floor(ordered.length / 2);
-      return successRes(ordered.length % 2 ? ordered[mid] : (ordered[mid - 1] + ordered[mid]) / 2, matchedRows, rowRefs, rowRefsCapped);
+      return successRes(ordered.length % 2 ? ordered[mid] : ordered[mid - 1] / 2 + ordered[mid] / 2, matchedRows, rowRefs, rowRefsCapped);
     }
 
     return failRes(`Unknown aggregate ${aggName}`);
@@ -1584,6 +1648,16 @@ export function parseComputeAnswer(text?: string | null): string | null {
 
 class NotCheckable extends Error {}
 
+/** A whole number as the decimal it prints as (1e308 is 10^308, not the double's binary value). */
+function wholeAsWritten(v: number): bigint {
+  if (Number.isSafeInteger(v)) return BigInt(v);
+  const [mantissa, exp = "0"] = String(v).split("e");
+  const [int, frac = ""] = mantissa.split(".");
+  const zeros = Number(exp) - frac.length;
+  if (zeros < 0) return BigInt(v); // cannot happen for an integer; keep the binary value
+  return BigInt(int + frac + "0".repeat(zeros));
+}
+
 const isNum = (v: unknown): v is number => typeof v === "number";
 
 function flat(row: any, path: string[] | undefined): any {
@@ -1656,10 +1730,19 @@ function recompute(q: Query, data: any[]): number | string | null {
   }
   if (values.some((v) => !isNum(v))) throw new NotCheckable("non-numeric values");
   const nums = values as number[];
+  if (nums.some((v) => !Number.isFinite(v))) throw new NotCheckable("value out of range");
   const total = () => nums.reduce((a, b) => a + b, 0);
-  if (agg.name === "sum") return total();
+  if (agg.name === "sum") {
+    // Whole numbers are recounted exactly with BigInt, so a total past 2^53 cannot agree with a rounded one.
+    if (nums.every((v) => Number.isInteger(v))) {
+      const t = nums.reduce((a, b) => a + wholeAsWritten(b), 0n);
+      const n = Number(t);
+      return Number.isFinite(n) && BigInt(n) === t ? n : t.toString();
+    }
+    return total();
+  }
   if (nums.length === 0) return null;
-  if (agg.name === "avg") return total() / nums.length;
+  if (agg.name === "avg") return nums.reduce((a, b) => a + b / nums.length, 0); // divide first: no overflow
   if (agg.name === "min") return nums.reduce((a, b) => (b < a ? b : a));
   if (agg.name === "max") return nums.reduce((a, b) => (b > a ? b : a));
   if (agg.name === "median") {
@@ -1671,7 +1754,14 @@ function recompute(q: Query, data: any[]): number | string | null {
 
 function close(a: number | string | null, b: number | string | null): boolean {
   if (a === null || b === null) return a === null && b === null;
-  if (typeof a === "string" || typeof b === "string") return a === b;
+  if (typeof a === "string" && typeof b === "string") return a === b;
+  if (typeof a === "string" || typeof b === "string") {
+    // An exact total given as digits against a number: whole numbers must match exactly, decimals within tolerance.
+    const [str, num] = typeof a === "string" ? [a, b as number] : [b as string, a];
+    if (/^-?\d+$/.test(str)) return Number.isInteger(num) && BigInt(num) === BigInt(str);
+    if (!/^-?\d+(\.\d+)?$/.test(str)) return false;
+    a = Number(str); b = num;
+  }
   return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 }
 
