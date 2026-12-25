@@ -108,4 +108,37 @@ const run = (expr, data) => {
   assert.strictEqual(run("max(v)", many).res.value, 299992);
 }
 
+// Whole numbers past 2^53 that decode returns as BigInt are values like any other (jdogo 3.1.1).
+{
+  const { encode, decode } = require("../dist/index.js");
+  const data = decode(encode([{ t: "A", v: 9007199254740993n }, { t: "A", v: 2 }, { t: "B", v: 9007199254740990n }]));
+  assert.strictEqual(typeof data[0].v, "bigint");
+  const want = {
+    "sum(v)": "18014398509481985",
+    'sum(v) where t = "A"': "9007199254740995",
+    "max(v)": "9007199254740993",
+    "min(v)": 2,
+    "count distinct(v)": 3,
+    "count where v = 9007199254740993": 1, // the literal stays exact too
+    "count where v = 9007199254740992": 0,
+    "count where v in [9007199254740993, 2]": 2,
+    "count where v > 2": 2,
+    "top group by t with sum(v)": "A",
+  };
+  for (const [expr, value] of Object.entries(want)) {
+    const { res, verified } = run(expr, data);
+    assert.strictEqual(res.ok, true, `${expr}: ${res.error}`);
+    assert.strictEqual(res.value, value, expr);
+    if (!expr.includes("group by")) assert.strictEqual(verified, "passed", expr);
+  }
+  // a rounded total must not pass, whether it is given as a number or a BigInt
+  assert.match(verifyResult("sum(v)", data, 18014398509481984), /^mismatch/);
+  assert.strictEqual(verifyResult("sum(v)", data, 18014398509481985n), "passed");
+  // a group key that is a BigInt comes back as its digits, so the result serializes as JSON
+  const keyed = decode(encode([{ id: 9007199254740993n, v: 5 }, { id: 1, v: 3 }]));
+  assert.strictEqual(run("top group by id with sum(v)", keyed).res.value, "9007199254740993");
+  // a BigInt that a number holds exactly comes back as a number
+  assert.strictEqual(run("max(v)", rows([2n ** 60n])).res.value, 2 ** 60);
+}
+
 console.log("✓ exact sums: totals past 2^53 exact, decimals as written, out-of-range values fail, checker exact");
