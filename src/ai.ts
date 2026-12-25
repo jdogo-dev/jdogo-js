@@ -142,7 +142,7 @@ export function compressContext(
 const COUNT_Q = /\bhow\s+many\b|^\s*count\b|\b(?:total\s+)?number\s+of\s+\w+s\b/i;
 const NOT_COUNT = /\b(?:phone|account|order|serial|tracking|reference|invoice|version|street|house|room|seat|model|part|id)\s+number\b/i;
 const ALREADY_LISTS = /\b(?:list|enumerate|which|ids?)\b/i;
-const TRAILING = /\s*(?:respond|reply|answer)\s+with\s+only\b[^.?!]*[.?!]?\s*$/i;
+const TRAILING = /(?:respond|reply|answer)\s+with\s+only\b[^.?!]*(?:[.?!]\s*)?$/i;
 
 export function isCountQuestion(q: string): boolean {
   return COUNT_Q.test(q) && !NOT_COUNT.test(q) && !ALREADY_LISTS.test(q);
